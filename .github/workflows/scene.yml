@@ -1,0 +1,29 @@
+name: Refresh scene
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [scene.mjs, test.mjs, .github/workflows/scene.yml]
+permissions:
+  contents: write
+concurrency: scene
+jobs:
+  draw:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: node test.mjs
+      # if an API is down this fails and the last good picture stays up
+      - run: node scene.mjs "$GITHUB_REPOSITORY_OWNER"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: |
+          git add scene.svg
+          git diff --cached --quiet && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Refresh scene'
+          git pull --rebase
+          git push
