@@ -81,6 +81,12 @@ for (const [name, f] of Object.entries(DUCKS)) {
 }
 { const svg = render({ weather: { kind: 'clear', day: true, temp: 1 }, commits: [], user: 'x' }); assert(svg.indexOf('class="ct0"') < svg.indexOf('class="ma0"') && svg.indexOf('class="ma0"') < svg.indexOf('class="ca0"'), 'ducks pass in front of the far cars and behind the near ones') }
 assert(DUCKS.leave.clock[0][0] - DUCKS.arrive.clock.at(-1)[0] > 15, 'the ducks stay in the city for a while')
+// he is a cat, not a rubber band: in every jump his back keeps its length, his neck too, and he comes down onto his landing spot
+{ let t0 = 0; for (const r of ROUTINE) { if (r[0] === 'jump') {
+  for (let d = .015; d < r[1]; d += .03) { const { p } = bodyAt(t0 + d), back = Math.hypot(p.chest[0] - p.hip[0], p.chest[1] - p.hip[1]), neck = Math.hypot(p.head[0] - p.chest[0], p.head[1] - p.chest[1]); assert(back > 41 && back < 49 && neck > 21 && neck < 29, `back ${back.toFixed(0)}, neck ${neck.toFixed(0)} at ${(t0 + d).toFixed(2)}s`) }
+  assert(leap(r, .97)[1] < r[5], 'must land from above') } t0 += r[1] } }
+// he always walks in front of the lamp, whichever layer he is on
+{ const svg = render({ weather: { kind: 'clear', day: false, temp: 1 }, commits: [], user: 'x' }); assert(svg.indexOf('M62 558L44 494') > 0 && svg.indexOf('translate(96 434)') < svg.indexOf('<g class="cat">'), 'the lamp must be drawn before the cat') }
 // jumping up from behind the monitor, his head is always clear of it
 { const i = ROUTINE.findIndex((r, i) => r[0] === 'jump' && ROUTINE[i - 1][0] === 'peek'), t0 = ROUTINE.slice(0, i).reduce((a, r) => a + r[1], 0)
   for (let d = .015; d < .9; d += .03) { const { p } = bodyAt(t0 + d), [x, y] = leap(ROUTINE[i], d / .9); assert(x + p.head[0] > 598 || y - p.head[1] < 318, `head behind the monitor ${d.toFixed(2)}s into the jump`) } }

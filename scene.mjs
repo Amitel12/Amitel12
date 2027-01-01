@@ -461,16 +461,16 @@ const turnRound = (from, to, a, b, d = TURN) => {
 }
 const gather = (pose, t = .8) => [[0, pose], [t * .7, { ...CROUCH, hip: [-22, 16, 12], look: 90 }], [t, CROUCH]] // weight back, ready to spring
 const tilt = (pose, deg, keep = []) => { const c = Math.cos(rad(deg)), s = Math.sin(rad(deg)), turn = (a, h, oh) => [a * c - (h - oh) * s, a * s + (h - oh) * c + oh]; return Object.fromEntries(Object.entries(pose).map(([k, v]) => [k, keep.includes(k) ? v : k === 'tail' ? v.map(d => d + deg) : k === 'tb' ? turn(...v, 0) : ['hip', 'mid', 'chest', 'head', 'fl', 'fr', 'hl', 'hr'].includes(k) ? [...turn(v[0], v[1], 32), ...v.slice(2)] : v])) }
-const PUSH = { hip: [-20, 27, 11.5], mid: [3, 32, 10.5], chest: [28, 38, 10.5], head: [50, 54], tb: [-8, 1], hock: .1, tail: [190, 196, 190, 178, 165], fl: [46, 18], fr: [42, 15], hl: [-30, 3], hr: [-33, 3] }
-const STRETCH = { hip: [-29, 32, 10.5], mid: [0, 34, 10], chest: [30, 35, 10.5], head: [53, 46], tb: [-8, 2], hock: 0, tail: [184, 180, 174, 168, 162], fl: [57, 27], fr: [53, 23], hl: [-54, 19], hr: [-50, 16] }
-const REACH_DOWN = { hip: [-24, 34, 11], mid: [2, 36, 10.5], chest: [28, 34, 10.5], head: [50, 44], tb: [-7, 5], hock: .2, tail: [165, 155, 145, 135, 128], fl: [42, 8], fr: [37, 9], hl: [-34, 12], hr: [-30, 11] }
-const LANDED = { hip: [-22, 37, 11], mid: [3, 31, 11], chest: [25, 24, 10.5], head: [44, 33], tb: [-7, 6], hock: .1, tail: [135, 120, 105, 92, 80], fl: [35, 3], fr: [31, 3], hl: [-27, 15], hr: [-23, 13] }
-const TUCK = { hip: [-16, 27, 12], mid: [2, 31, 11], chest: [24, 33, 10.5], head: [42, 49], tb: [-9, 0], hock: .5, tail: [215, 222, 216, 200, 180], fl: [38, 10], fr: [34, 9], hl: [-8, 8], hr: [-12, 7] }
+const PUSH = { hip: [-20, 27, 11.5], mid: [2, 33, 11], chest: [24, 38, 10.5], head: [45, 55], tb: [-8, 1], hock: .1, tail: [192, 198, 194, 184, 172], fl: [42, 17], fr: [37, 15], hl: [-30, 3], hr: [-33, 3] }
+const STRETCH = { hip: [-23, 33, 11.5], mid: [0, 36, 11], chest: [24, 35, 10.5], head: [46, 48], tb: [-8, 2], hock: 0, tail: [190, 192, 188, 182, 175], fl: [52, 17], fr: [46, 13], hl: [-49, 14], hr: [-43, 11] }
+const REACH_DOWN = { hip: [-21, 36, 11.5], mid: [2, 38, 11], chest: [24, 33, 10.5], head: [45, 45], tb: [-7, 5], hock: .2, tail: [176, 172, 166, 160, 154], fl: [42, 3], fr: [36, 3], hl: [-34, 14], hr: [-29, 11] }
+const LANDED = { hip: [-20, 35, 11.5], mid: [3, 33, 11.5], chest: [22, 25, 10.5], head: [42, 35], tb: [-7, 5], hock: .2, tail: [172, 166, 160, 154, 148], fl: [35, 3], fr: [31, 3], hl: [-25, 13], hr: [-21, 11] }
+const TUCK = { hip: [-19, 28, 12], mid: [2, 33, 11.5], chest: [23, 34, 10.5], head: [42, 49], tb: [-9, 0], hock: .4, tail: [208, 214, 210, 198, 182], fl: [40, 8], fr: [35, 6], hl: [-14, 5], hr: [-18, 4] }
 const hindLand = [[0, LANDED], [.12, { hl: [-10, 3], chest: [24, 23, 10.5], fl: LANDED.fl, fr: LANDED.fr }], [.17, { hr: [-13, 3] }], [.26, { hip: [-21, 23, 12], mid: [1, 25, 11], head: [43, 38], hock: .5 }]] // back paws swing in under him
 const CLIPS = {
   jump: (t0, d, mood, [, , , y0, , y1]) => [[0, { ...CROUCH, ...facing(90), air: 1, dangle: 1 }], ...(y1 < y0
-    ? [[.16, tilt(PUSH, 18, ['hl', 'hr'])], [.4, tilt(STRETCH, 50)], [.64, tilt(TUCK, 32)], [.8, tilt(TUCK, 10)], [d, CROUCH]]
-    : [[.13, PUSH], [.32, tilt(STRETCH, 4)], [.6, tilt(REACH_DOWN, y1 - y0 > 150 ? -34 : -18)], [d, LANDED]])],
+    ? [[.16, tilt(PUSH, 18, ['hl', 'hr'])], [.34, tilt(STRETCH, 44)], [.62, tilt(TUCK, 24)], [.78, tilt(TUCK, 4)], [d, CROUCH]]
+    : [[.13, PUSH], [.32, tilt(STRETCH, 4)], [.6, tilt(REACH_DOWN, y1 - y0 > 150 ? -28 : -14)], [d, LANDED]])],
   perch: (t0, d, mood) => [[0, { ...LOUNGE, ...facing(90), dangle: 1, wag: 1 }], ...looks(mood === 'sunny' ? [[0, 0], [2, 30], [4, 60], [6, 90], [13.6, 60], [15, 0], [21, 60], [23.5, 0]] : [[0, 0], [6, 60], [10, 0], [17, 90], [21, 0]]),
     // on sunny days a butterfly tickles his nose: head tips back... and achoo
     ...(mood === 'sunny' ? [[-1, LOUNGE.head], [-.3, [28, 44]], [-.1, [28, 44.5]], [.1, [38, 36]], [.4, [37, 36.5]], [1, LOUNGE.head]].map(([t, head]) => [VISIT.sneeze + t, { head }]) : []), [d - 1.2, { ...LOUNGE, wag: 1, look: 0 }], ...shift(d - .9, gather({ ...LOUNGE, wag: 0, look: 90 }, .9)), [d, { ...facing(90) }],
@@ -572,7 +572,7 @@ export const loopSeconds = () => +ROUTINE.reduce((a, s) => a + s[1], 0).toFixed(
 
 const TICK = .1
 const ZZZ = [0, 1, 2].map(i => `<text class="zzz" style="animation-delay:-${i}s;font-size:${11 + i * 3}px" x="-22" y="-46">z</text>`).join('')
-export const leap = ([, , x0, y0, x1, y1], u) => [x0 + (x1 - x0) * (y0 === BEHIND ? 1 - (1 - u) ** 2 : u), y0 + (y1 - y0) * u - 180 * u * (1 - u)].map(v => +v.toFixed(1))
+export const leap = ([, , x0, y0, x1, y1], u) => [x0 + (x1 - x0) * u, y0 + (y1 - y0) * u - Math.max(180, (y0 - y1) * 1.5) * u * (1 - u)].map(v => +v.toFixed(1))
 function film(show, step, t0, mood) {
   const [name, secs, x0, y0, x1 = x0, y1 = y0] = step, keys = CLIPS[name](t0, secs, mood, step), T = tracks(keys), faces = keys.find(k => k.face)?.face ?? []
   let x = x0, y = y0; const back = y0 === BEHIND
@@ -801,6 +801,9 @@ ${dark ? '<ellipse cx="420" cy="440" rx="290" ry="170" fill="url(#back)"/>' : ''
 ${dark ? '<ellipse cx="170" cy="578" rx="118" ry="28" fill="url(#glow)"/><path d="M86 468L131 441L272 574Q172 612 68 574z" fill="url(#cone)"/>' : ''}
 <path d="M280 563H606L618 625H264z" fill="#1d2029" stroke="#3a4052"/>
 
+<ellipse cx="62" cy="562" rx="27" ry="6" fill="#2b3444"/><ellipse cx="62" cy="559.500" rx="27" ry="6" fill="#465268"/>
+<path d="M62 558L44 494L92 434" stroke="#465268" stroke-width="5" fill="none" stroke-linejoin="round" stroke-linecap="round"/><circle cx="44" cy="494" r="5.500" fill="#e8b04a"/><circle cx="62" cy="557" r="4" fill="#2b3444"/>
+<g transform="translate(96 434) rotate(-30)"><ellipse cy="24" rx="26" ry="6" fill="${dark ? '#fff3c9' : '#8f6a2c'}"/>${dark ? '<circle cy="25" r="8" fill="#fffbe8"/>' : ''}<path d="M-7-11Q0-15 7-11L9-3C20 2 27 12 27 24Q0 15-27 24C-27 12-20 2-9-3z" fill="#e8b04a"/><path d="M-7-11L-9-3C-20 2-27 12-27 24Q-22 21.500-17 20.500C-16 10-10 3-3-1L-2-12.500Q-5-12-7-11z" fill="#f6cd78"/><path d="M-9-3Q0 0 9-3" stroke="#b98427" stroke-width="1.500" fill="none"/></g>
 ${c.behind}
 <rect x="402" y="528" width="36" height="28" fill="#15171e"/><path d="M364 556Q364 551 372 551H468Q476 551 476 556V559H364z" fill="#2a2e3a"/>
 <rect x="246" y="336" width="348" height="196" rx="8" fill="#1d2029"/><path d="M254 337H586" stroke="#565e74" stroke-width="1.500"/>
@@ -813,9 +816,6 @@ ${c.behind}
 ${kb.svg}
 <ellipse cx="587" cy="601" rx="16" ry="14" fill="#4d9dff" opacity=".28"/><path d="M576 598C576 588 581 585 587 585S598 588 598 598V604C598 612 594 616 587 616S576 612 576 604z" fill="#0d0e13" stroke="#454c60"/><path d="M587 585.500V597M576.500 598Q587 601 597.500 598" stroke="#454c60" fill="none"/><path d="M587 589V594" stroke="#dcecff" stroke-width="2.400" stroke-linecap="round"/><path d="M579 608Q587 615 595 608" stroke="#5aa9ff" stroke-width="1.800" fill="none" stroke-linecap="round"/>
 
-<ellipse cx="62" cy="562" rx="27" ry="6" fill="#2b3444"/><ellipse cx="62" cy="559.500" rx="27" ry="6" fill="#465268"/>
-<path d="M62 558L44 494L92 434" stroke="#465268" stroke-width="5" fill="none" stroke-linejoin="round" stroke-linecap="round"/><circle cx="44" cy="494" r="5.500" fill="#e8b04a"/><circle cx="62" cy="557" r="4" fill="#2b3444"/>
-<g transform="translate(96 434) rotate(-30)"><ellipse cy="24" rx="26" ry="6" fill="${dark ? '#fff3c9' : '#8f6a2c'}"/>${dark ? '<circle cy="25" r="8" fill="#fffbe8"/>' : ''}<path d="M-7-11Q0-15 7-11L9-3C20 2 27 12 27 24Q0 15-27 24C-27 12-20 2-9-3z" fill="#e8b04a"/><path d="M-7-11L-9-3C-20 2-27 12-27 24Q-22 21.500-17 20.500C-16 10-10 3-3-1L-2-12.500Q-5-12-7-11z" fill="#f6cd78"/><path d="M-9-3Q0 0 9-3" stroke="#b98427" stroke-width="1.500" fill="none"/></g>
 
 <g stroke="#fff" stroke-width="2.500" fill="none" stroke-linecap="round"><path class="steam" d="M622 522q-5-6 0-12"/><path class="steam" style="animation-delay:-1.500s" d="M634 522q5-6 0-12"/></g>
 <path d="M641 536a9 9 0 0 1 0 17" stroke="#4d8f8b" stroke-width="5" fill="none"/><path d="M612 528H643V554Q643 561 636 561H619Q612 561 612 554z" fill="#5fa8a3"/>
