@@ -1,7 +1,7 @@
 // node test.mjs [dir] - checks the logic; with a dir, also writes a preview of every weather.
 import assert from 'node:assert'
 import { writeFileSync } from 'node:fs'
-import { render, kindOf, esc, cut, ROUTINE, presses, loopSeconds, pawAt, LEGS, HOLD, typing, traffic, bodyAt, NAPS, PANES, PW } from './scene.mjs'
+import { render, kindOf, esc, cut, ROUTINE, presses, loopSeconds, pawAt, LEGS, HOLD, typing, traffic, bodyAt, drawBody, NAPS, PANES, PW } from './scene.mjs'
 
 assert.deepEqual([0, 1, 2, 3, 45, 61, 82, 95, 99].map(kindOf), ['clear', 'clear', 'cloudy', 'overcast', 'fog', 'rain', 'rain', 'storm', 'storm'])
 assert.equal(esc('<a & "b">\x1b'), '&#60;a &#38; &#34;b&#34;&#62;')
@@ -24,6 +24,14 @@ for (let t = 0; t < loopSeconds(); t += .05) {
   const [root, base] = a.tail; assert(Math.hypot(root[0] - a.p.hip[0], root[1] - a.p.hip[1]) < a.p.hip[2], `tail loose at ${t.toFixed(2)}s`)
   a.tail.slice(1).forEach((q, i, all) => i && assert(Math.hypot(q[0] - all[i - 1][0], q[1] - all[i - 1][1]) < 10.6, 'tail breaks'))
 }
+// his head keeps its shape: one drawing per angle, or the ears twitch
+{ const heads = {}
+  for (let t = 0; t < loopSeconds(); t += .1) { const b = bodyAt(t + .001); if (!b) continue
+    const art = drawBody(b.p).find(l => l[0] === 2)[1].replace(/<g class="bow".*?<\/g>/gs, '').replace(/translate\(.*?\)/, '')
+    const angle = Math.round(b.p.look / 30) * 30; assert.equal(heads[angle] ??= art, art, `head changes shape at ${t.toFixed(1)}s`) } }
+// breathing moves his body, never his head
+for (let t = 2; t < 5; t += .1) assert.equal(drawBody(bodyAt(t).p).find(l => l[0] === 2)[1], drawBody(bodyAt(2).p).find(l => l[0] === 2)[1], 'head moves while he lies still')
+{ let steps = 0, last; for (let t = 1; t < 21; t += .1) { const art = drawBody(bodyAt(t).p).find(l => l[0] === 1)[1]; if (last && art !== last) steps++; last = art } assert(steps <= 10, `body shimmers: ${steps} changes in 20s`) }
 // by the window he sits in front of glass, not a post
 { const [, , x] = ROUTINE.find(r => r[0] === 'sillLife'); assert(PANES.some(p => x > p + 60 && x < p + PW - 60), 'sits in front of a window post') }
 

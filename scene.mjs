@@ -308,14 +308,16 @@ function bow(view, X, Y, m, [dx, dy] = [0, 0]) {
   return `<g class="bow">${pixels(parts)}</g>`
 }
 const still = (parts, skip) => `<g class="px">${pixels(parts, { skip })}</g>`
+const snap = v => Math.round(v / PX) * PX
 const headAt = (yaw, X, Y, face, neck) => {
+  X = snap(X); Y = snap(Y); neck = neck?.map(snap) ?? neck // whole pixels only: between them the ear tips get redrawn and seem to twitch
   const a = Math.abs(yaw), m = yaw < 0 ? -1 : 1, view = face ?? (a === 0 ? 'front' : a === 90 ? 'side' : a === 180 ? 'back' : a)
-  return (neck === null ? '' : bow(view, X, Y, m, neck)) + pixels(head(view, X, Y, m))
+  return `<g transform="translate(${X / PX} ${Y / PX})">${neck === null ? '' : bow(view, 0, 0, m, neck)}${pixels(head(view, 0, 0, m))}</g>`
 }
 // Head with its bow, turning through every angle in between.
 // looks: [yaw, seconds, face?]; yaw 0 = at you, 90 = profile right, -90 = profile left, 180 = facing away
-function turning(move, X, Y, looks, neck) {
-  const frame = (yaw, pose, dip = 0) => `<g class="${move}">${headAt(yaw, X, Y + dip, pose, neck)}</g>`
+function turning(X, Y, looks, neck) {
+  const frame = (yaw, pose, dip = 0) => `${headAt(yaw, X, Y + dip, pose, neck)}`
   const frames = looks.flatMap(([yaw, secs, pose], i) => {
     let to = looks[(i + 1) % looks.length][0]
     if (Math.abs(yaw) === 180) yaw = Math.sign(to || 1) * 180 // leave the way he is about to look
@@ -370,7 +372,7 @@ const POSES = {
   walk: (_, rise = 0) => {
     const on = (g, up) => `<g transform="matrix(1 ${-rise} 0 1 0 ${-up})">${g}</g>`
     return shade(46, 2) + on(strides(true), FAR) + wag(k => tailOf({ ...STAND, tail: STAND.tail.map((d, i) => d + k * i * 4) }).map(([a, h], i) => [a, -h, 4.5 - i * .28]), STEP / 8, TRUNK)
-      + flip(Array.from({ length: 10 }, (_, i) => [pixels([[trunkAt((i + .5) * STEP / 10), 'body'], [NECK, 'fur']], { skip: TAILROOT() }), STEP / 10])) + on(strides(false), 0) + turning('nod', ...STAND.head.map((v, i) => i ? -v : v), [[90, 8]], [-6.8, -4])
+      + flip(Array.from({ length: 10 }, (_, i) => [pixels([[trunkAt((i + .5) * STEP / 10), 'body'], [NECK, 'fur']], { skip: TAILROOT() }), STEP / 10])) + on(strides(false), 0) + turning(...STAND.head.map((v, i) => i ? -v : v), [[90, 8]], [-6.8, -4])
   },
 }
 
@@ -478,11 +480,13 @@ function poseAt(T, t) {
     const i = T[k].findLastIndex(q => q[0] <= t + 1e-6), [a, v] = T[k][Math.max(i, 0)], n = T[k][i + 1]
     if (n && i >= 0) { const far = Math.abs(n[1][0] - v[0]); if (far > 1.5) p[k] = [p[k][0], p[k][1] + Math.sin(Math.PI * (t - a) / (n[0] - a)) * Math.min(5, 1 + far * .3)] }
   }
-  const breath = lag => p.air ? 0 : Math.round(Math.sin(Math.round(t * 5) / 5 * 2 * Math.PI / 3.2 - lag) * 1.2) * .7
-  p.chest = [p.chest[0], p.chest[1] + breath(0), p.chest[2]]; p.mid = [p.mid[0], p.mid[1] + breath(0) / 2, p.mid[2] + breath(0) / 2]; p.head = [p.head[0], p.head[1] + breath(.6)]
+  const breath = p.air ? 0 : Math.round(Math.sin(Math.round(t * 5) / 5 * 2 * Math.PI / 9.6) * 1.2) * .7
+  p.chest = [p.chest[0], p.chest[1] + breath, p.chest[2]]; p.mid = [p.mid[0], p.mid[1] + breath / 2, p.mid[2] + breath / 2]
   // each bit of the tail follows the one before it a moment later, and sways from the second joint on
   p.tail = p.tail.map((_, i) => along(T.tail, t - i * .06)[i] + (p.wag ?? 0) * (i && Math.sin(Math.round(t * 5) / 5 * 2 * Math.PI / 3.2 - i * .7) * i * 5))
-  return p
+  p.breath = breath
+  const r = v => Array.isArray(v) ? v.map(r) : Math.round(v * 1000) / 1000 // float noise flips pixels on an edge: he would shimmer
+  return Object.fromEntries(Object.entries(p).map(([k, v]) => [k, r(v)]))
 }
 const rad = d => d * Math.PI / 180
 // where the tail runs, root first, in the cat's own frame
@@ -504,7 +508,7 @@ function drawBody(p, face, scale = 1) {
   const trunk = floor(cap([...hip, p.hip[2] * scale], [...mid, p.mid[2] * scale], [...chest, p.chest[2]])), neck = cap([...chest, 9], [head0[0] - Math.sin(rad(p.front)) * 4, head0[1] + 6, 8])
   const pts = tailOf(p).map(q => at(q, p.rear)), line = pts.map(([x, y], i) => [x, y, 5 - i * .28]), root = cap(...line.slice(0, 3)), before = Math.cos(rad(p.rear)) < -.6 || p.tail[2] > 300
   const [hx, hy] = head0, look = Math.round(p.look / 30) * 30, yaw = look < -180 ? look + 360 : look, m = yaw < 0 ? -1 : 1
-  const bx = chest[0] + (hx - chest[0]) * .3 + Math.sin(rad(p.front)) * 5, by = Math.max(hy + 15, chest[1] + (hy - chest[1]) * .3), prof = Math.abs(yaw) === 90
+  const neckY = chest[1] + (p.breath ?? 0), bx = chest[0] + (hx - chest[0]) * .3 + Math.sin(rad(p.front)) * 5, by = Math.max(hy + 15, neckY + (hy - neckY) * .3), prof = Math.abs(yaw) === 90
   return [
     [before ? 3 : 0, once(['tail', line, before, hip, mid, chest, p.hip[2], scale], () => pixels([[cap(...line), 'body']], { skip: before ? cap(...line.slice(0, 2)) : trunk }))],
     [1, once(['body', p.hip, p.mid, p.chest, p.head, p.front, p.rear, p.hock, p.fl, p.fr, p.hl, p.hr, scale, before || line.slice(0, 3)], () => pixels([...legs.filter(l => l.z < 0).flatMap(l => l.parts), [trunk, 'body'], [neck, 'fur'], ...legs.filter(l => l.z >= 0).flatMap(l => l.parts)], { skip: before ? undefined : root }))], // no line between tail and body
@@ -541,7 +545,7 @@ function film(shots, step, t0, wet) {
   const r = v => +v.toFixed(3)
   for (let t = 0; t < secs - 1e-6;) {
     const p0 = poseAt(T, t), p1 = poseAt(T, t + TICK), dt = name === 'jump' ? .03 : Math.min(secs - t, Math.abs(p1.front - p0.front) + Math.abs(p1.rear - p0.rear) > 8 ? TICK / 2 : TICK) // quick turns get twice the frames
-    const p = poseAt(T, t + dt / 2), face = faces.findLast(f => f[0] <= t + dt / 2)?.[1], a = r(t0 + t), b = r(t0 + t + dt), breath = face === 'sleep' && Math.floor(t / 1.6) % 2
+    const p = poseAt(T, t + dt / 2), face = faces.findLast(f => f[0] <= t + dt / 2)?.[1], a = r(t0 + t), b = r(t0 + t + dt), breath = face === 'sleep' && Math.floor(t / 4.8) % 2
     const mid = Math.round((p.hip[0] * Math.sin(rad(p.rear)) + p.chest[0] * Math.sin(rad(p.front))) / 4) * 2, wide = Math.round(Math.abs(p.hip[0] * Math.sin(rad(p.rear)) - p.chest[0] * Math.sin(rad(p.front))) / 4) * 2 + 22
     const u = (t + dt / 2) / secs; if (p0.air) { x = +(x0 + (x1 - x0) * u).toFixed(1); y = +(y0 + (y1 - y0) * u - 180 * u * (1 - u)).toFixed(1) } else show(-1, shade(wide, mid), a, b)
     for (const [layer, art] of drawBody(p, face, breath ? 1.06 : 1)) show(layer, `<g class="px">${art}</g>`, a, b)
@@ -711,7 +715,7 @@ text{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .px{transform:scale(${PX});shape-rendering:crispEdges}.shoot{opacity:0;animation:shoot 17s linear infinite}.surf{animation:surf 4s ease-in-out infinite alternate}.boat{animation:boat 40s ease-in-out infinite alternate}.key{color:#2c313e}.key text{font-size:4.600px;font-weight:700;fill:#cfe6ff;text-anchor:middle}.pop{font-size:11px;font-weight:700;fill:#fff;stroke:#1d3a78;stroke-width:2.500px;paint-order:stroke}
 .gull{animation:gull 34s linear infinite}
 .fly{transform:translate(-60px,300px);animation:fly 45s ease-in-out infinite}.flutter{animation:flutter .9s ease-in-out infinite alternate}.flap{animation:flap .28s steps(4) infinite alternate}
-.nod{animation:nod .4s step-end infinite}.sigh{animation:nod 3.2s step-end infinite}
+
 .wave{animation:wave 5s linear infinite}.twinkle{animation:twinkle 4s ease-in-out infinite}.spin{animation:spin 50s linear infinite}
 .cloud{animation:cloud 80s linear infinite}.drift{animation:drift 5s ease-in-out infinite alternate}
 .palm{animation:palm 3s ease-in-out infinite alternate}.rain{animation:rain ${kind === 'storm' ? .45 : .7}s linear infinite}
@@ -725,7 +729,6 @@ text{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 @keyframes flap{to{transform:scaleX(.25)}}
 @keyframes flutter{from{transform:translateY(-4px) rotate(-6deg)}to{transform:translateY(5px) rotate(8deg)}}
 @keyframes fly{0%,12%{transform:translate(880px,330px)}17%{transform:translate(770px,400px)}21%{transform:translate(690px,350px)}25%,36%{transform:translate(728px,472px)}41%{transform:translate(655px,390px)}46%{transform:translate(610px,300px)}52%{transform:translate(500px,312px)}58%{transform:translate(330px,300px)}64%{transform:translate(200px,380px)}70%{transform:translate(120px,330px)}76%,100%{transform:translate(-60px,260px)}}
-@keyframes nod{0%{transform:none}50%{transform:translateY(1px)}100%{transform:none}}
 @keyframes wave{to{transform:translateX(240px)}}
 @keyframes twinkle{50%{opacity:.2}}
 @keyframes spin{to{transform:rotate(360deg)}}
