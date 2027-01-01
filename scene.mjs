@@ -3,7 +3,7 @@
 import { writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-const W = 840, H = 716
+const W = 840, H = 662
 
 // ---------- data ----------
 async function getJson(url, headers = {}) {
@@ -46,6 +46,57 @@ const SKY = {
   storm:    [['#3d4659', '#7b8696'], ['#0b0e1d', '#2c3050']],
 }
 
+// ---------- traffic: simulated once, played back as CSS ----------
+// d = distance up the road; on screen everything scales by 1 / (1 + d/10) towards the vanishing point.
+const CYCLE = 24, GREEN = 11, YELLOW = 1.5, GAP = 3.6, FARAWAY = 80, NEARBY = -2.5
+const LANES = {
+  away: { from: NEARBY, to: FARAWAY, stop: 2, dir: 1, dx: 120, spawn: [1, 5.5, 13, 16.5], paint: ['#d9534a', '#f4f4f4', '#f0b63c', '#4f9f74'] },
+  toward: { from: FARAWAY, to: NEARBY, stop: 7.5, dir: -1, dx: 86, spawn: [0, 3, 6.5, 12], paint: ['#3d6fb4', '#f4f4f4', '#c9564a', '#4b4f5c'] },
+}
+export function traffic() {
+  const dt = .05, go = t => t % CYCLE < GREEN, lanes = {}
+  for (const [name, L] of Object.entries(LANES)) {
+    const cars = [0, 1, 2].flatMap(c => L.spawn.map((s, i) => ({ born: c * CYCLE + s, i, c, track: [], v: 9, p: 0 }))), end = Math.abs(L.to - L.from), line = Math.abs(L.stop - L.from)
+    for (let n = 0; n * dt < CYCLE * 4; n++) {
+      const t = n * dt
+      cars.forEach((car, k) => {
+        if (t < car.born - 1e-9 || car.done) return
+        const lead = cars[k - 1], room = Math.min(lead && !lead.done ? lead.p - GAP - car.p : 1e9, !go(t) && car.p <= line ? line - car.p : 1e9)
+        // never faster than it can still brake for whatever is ahead
+        car.v = Math.max(0, Math.min(9, car.v + 5 * dt, Math.sqrt(2 * 14 * Math.max(0, room - .02))))
+        car.track.push([t, L.from + L.dir * car.p]); car.p += Math.min(car.v * dt, Math.max(0, room)); if (car.p >= end) car.done = true
+      })
+    }
+    lanes[name] = cars.filter(c => c.c === 1) // the settled, repeating cycle
+  }
+  return lanes
+}
+function road(day) {
+  const size = d => 1 / (1 + d / 10), at = (dx, s) => `${(352 + dx * s).toFixed(1)} ${(178 + 73 * s).toFixed(1)}`
+  const quad = (a, b, s, e) => `M${at(a, s)}L${at(b, s)}L${at(b, e)}L${at(a, e)}z`
+  let css = '', svg = `<path d="${quad(68, 138, .05, 1.2)}" fill="${day ? '#70777d' : '#1c2140'}"/><path d="M${at(68, .05)}L${at(68, 1.2)}M${at(138, .05)}L${at(138, 1.2)}" stroke="${day ? '#e9e4d6' : '#5a5f86'}" stroke-width="1.500"/>`
+  // centre dashes shrink with distance, zebra crossing between the two stop lines
+  svg += `<path d="${[0, 1, 2, 11, 14, 18, 24, 32, 44].map(d => quad(101.5, 104.5, size(d + .5), size(d))).join('')}${times(8, i => quad(71 + i * 8.5, 75.500 + i * 8.5, .62, .71))}" fill="#fff" opacity="${day ? .9 : .5}"/>`
+  for (const [name, cars] of Object.entries(traffic())) {
+    const { dx, paint } = LANES[name], tail = name === 'away'
+    const drawn = cars.map((car, n) => {
+      // position and size are both linear in s, so only the bends of s(t) need keyframes
+      const pts = car.track.map(([t, d]) => [t - car.born, size(d)]), keep = new Set([0, pts.length - 1])
+      const split = (a, b) => { let worst = .006, at = 0; for (let i = a + 1; i < b; i++) { const e = Math.abs(pts[i][1] - pts[a][1] - (pts[b][1] - pts[a][1]) * (i - a) / (b - a)); if (e > worst) { worst = e; at = i } } if (at) { keep.add(at); split(a, at); split(at, b) } }
+      split(0, pts.length - 1)
+      const id = `${tail ? 'ca' : 'ct'}${n}`, pose = s => `transform:translate(${at(dx, s).replace(' ', 'px,')}px) scale(${(s * 1.7).toFixed(3)})`, last = pts.at(-1)
+      css += `@keyframes ${id}{${[...keep].sort((a, b) => a - b).map(i => `${(pts[i][0] / CYCLE * 100).toFixed(2)}%{opacity:1;${pose(pts[i][1])}}`).join('')}${(last[0] / CYCLE * 100 + .01).toFixed(2)}%,100%{opacity:0;${pose(last[1])}}}.${id}{opacity:0;animation:${id} ${CYCLE}s linear -${(CYCLE - car.born % CYCLE) % CYCLE}s infinite}`
+      const lamp = tail ? '#ff4038' : '#fff3c4', body = day ? paint[n] : '#3a4270'
+      return `<g class="${id}"><ellipse rx="8" ry="1.500" fill="#000" opacity=".3"/><path d="M-6.500-1h2.800v1.500h-2.800zM3.700-1h2.800v1.500h-2.800z" fill="#15171d"/><path d="M-7-1V-4.500Q-7-6-5.300-6.300L-4-10.300Q-3.600-11-2.800-11H2.800Q3.600-11 4-10.300L5.300-6.300Q7-6 7-4.500V-1z" fill="${body}"/><path d="M-4.300-6.500L-3.200-10H3.200L4.300-6.500z" fill="${day ? '#2c3e50' : '#11152b'}"/>${day ? '' : `<circle cx="-5" cy="-4" r="3" fill="${lamp}" opacity=".3"/><circle cx="5" cy="-4" r="3" fill="${lamp}" opacity=".3"/>`}<path d="M-6.300-5h2.400v1.800h-2.400zM3.900-5h2.400v1.800h-2.400z" fill="${lamp}"/></g>`
+    })
+    svg += (tail ? drawn : drawn.reverse()).join('') // nearest car on top
+  }
+  const pc = t => (t / CYCLE * 100).toFixed(2), lit = (id, a, b) => { css += `@keyframes ${id}{0%{opacity:${a ? 0 : 1}}${a ? `${pc(a)}%{opacity:1}` : ''}${b < CYCLE ? `${pc(b)}%{opacity:0}` : ''}100%{opacity:${b < CYCLE ? 0 : 1}}}.${id}{opacity:0;animation:${id} ${CYCLE}s step-end infinite}` }
+  lit('lg', 0, GREEN); lit('ly', GREEN, GREEN + YELLOW); lit('lr', GREEN + YELLOW, CYCLE)
+  const signal = `<g transform="translate(${at(148, .68).replace(' ', ',')}) scale(1.25)"><path d="M0 0V-20" stroke="#23262e" stroke-width="2"/><rect x="-4" y="-38" width="8" height="21" rx="2" fill="#23262e" stroke="${day ? '#fff' : '#6c7299'}" stroke-width=".600"/>${[['lr', -34, '#ff3b30'], ['ly', -27.5, '#ffc531'], ['lg', -21, '#35e06f']].map(([c, y, f]) => `<circle cy="${y}" r="2.300" fill="#4a4e59"/><g class="${c}"><circle cy="${y}" r="5" fill="${f}" opacity=".35"/><circle cy="${y}" r="2.500" fill="${f}"/></g>`).join('')}</g>`
+  return [`<style>${css}</style>${svg}`, signal]
+}
+
 function view({ kind, day }) {
   const r = seeded(), wet = kind === 'rain' || kind === 'storm', gloomy = wet || kind === 'overcast' || kind === 'fog'
   let s = '<rect x="162" y="40" width="516" height="222" fill="url(#sky)"/>'
@@ -83,19 +134,20 @@ function view({ kind, day }) {
   // haze where the city meets the horizon
   s += `<rect x="340" y="120" width="338" height="100" fill="url(#air)"/>`
   // land: road, promenade, beach, surf
-  s += `<path d="M352 179H678V262H400z" fill="${c.road}"/><path d="M352 179C352 196 398 220 424 262H400C378 222 344 196 352 179z" fill="${c.walk}"/>`
+  s += `<path d="M352 179H678V262H400z" fill="${c.walk}"/><path d="M352 179C352 196 398 220 424 262H400C378 222 344 196 352 179z" fill="${c.walk}"/>`
   s += `<path d="${shore}H404C382 222 346 196 352 179z" fill="${c.sand}"/><path class="surf" d="${shore}" fill="none" stroke="#fff" stroke-width="3" opacity="${day ? .8 : .35}" stroke-linecap="round"/>`
   if (day && !gloomy) s += [[342, 212, .6, '#e8604c'], [352, 228, .8, '#f4b740'], [336, 246, 1.1, '#4d9de0'], [368, 249, 1.1, '#e8604c']].map(([x, y, k, f]) => `<g transform="translate(${x} ${y}) scale(${k})"><path d="M0 0V-9" stroke="#8a6a4a" stroke-width="1.500"/><path d="M-9-8Q0-19 9-8z" fill="${f}"/><path d="M-3-8Q0-17 3-8z" fill="#fff" opacity=".8"/></g>`).join('')
 
-  // seafront road: wet sand, bike-path dashes, cars both ways
-  s += `<path d="M352 180C322 181 318 187 336 197C356 209 326 238 276 262H290C338 238 364 209 342 197C326 188 330 183 352 180z" fill="#5b6f78" opacity=".28"/><path d="M356 181C362 200 398 226 414 262" stroke="#fff" stroke-width="1" stroke-dasharray="3 4" fill="none" opacity=".45"/><path d="M356 180L520 268" stroke="#fff" stroke-width="1.200" stroke-dasharray="5 6" fill="none" opacity=".4"/>`
-  s += [['away', 0, '#d9534a'], ['away', 6, '#f2f2f2'], ['toward', 3, '#3d6fb4'], ['toward', 8.5, '#f0b63c']].map(([way, d, body]) => `<g class="${way}" style="animation-delay:-${d}s"><path d="M-7-3Q-7-6-5-6L-3.500-11H3.500L5-6Q7-6 7-3V0H-7z" fill="${day ? body : '#141830'}"/><path d="M-3.800-6.500L-2.800-10H2.800L3.800-6.500z" fill="#27364a"/><circle cx="-4.800" cy="-3.500" r="1.400" fill="${way === 'away' ? '#ff4d43' : '#fff3c4'}"/><circle cx="4.800" cy="-3.500" r="1.400" fill="${way === 'away' ? '#ff4d43' : '#fff3c4'}"/></g>`).join('')
+  // seafront road: wet sand, bike-path dashes
+  s += `<path d="M352 180C322 181 318 187 336 197C356 209 326 238 276 262H290C338 238 364 209 342 197C326 188 330 183 352 180z" fill="#5b6f78" opacity=".28"/><path d="M356 181C362 200 398 226 414 262" stroke="#fff" stroke-width="1" stroke-dasharray="3 4" fill="none" opacity=".45"/>`
+  const [street, signal] = road(day)
+  s += street
 
   // seafront blocks, far to near, side walls aimed at the vanishing point
   const base = x => 184 + (x - 372) * .3
   ;[[396, 15, 24, 9], [418, 19, 40, 10], [446, 22, 34, 12], [476, 27, 58, 14], [514, 31, 44, 17], [556, 36, 74, 20], [604, 42, 58, 24], [656, 60, 112, 27]].forEach(([x, w, h, d], i) => {
     const b = base(x), t = b - h, f = d / (x - VX), px = x - d, py = y => y + (VY - y) * f, n = v => v.toFixed(1), k = .5 + (x - 396) / 330
-    s += `<path d="M${x} ${n(t)}L${px} ${n(py(t))}V${n(py(b))}L${x} ${n(b)}z" fill="${c.side[i % 3]}"/><path d="M${x} ${n(t)}h${w}V262H${x}z" fill="${c.front[i % 3]}"/>`
+    s += `<path d="M${x} ${n(t)}L${px} ${n(py(t))}V${n(py(b))}L${x} ${n(b)}z" fill="${c.side[i % 3]}"/><path d="M${x} ${n(t)}h${w}V${n(b)}H${x}z" fill="${c.front[i % 3]}"/>`
     // balconies on the sea side, windows on the street side, a water tank on the roof
     let bal = ''; for (let y = t + 7 * k; y < b - 5 * k; y += 9 * k) bal += `M${x - 1} ${n(y)}L${n(px + 1)} ${n(py(y))}`
     s += `<path d="${bal}" stroke="${day ? c.glass : '#ffd77a'}" stroke-width="${n(3 * k)}" opacity="${day ? .75 : .5}"${day ? '' : ` stroke-dasharray="${n(4 * k)} ${n(5 * k)}"`}/>`
@@ -103,13 +155,14 @@ function view({ kind, day }) {
     s += `<path d="M${n(x + w * .3)} ${n(t)}v-${n(5 * k)}h${n(7 * k)}v${n(5 * k)}z" fill="${c.front[(i + 1) % 3]}"/>`
     s += [0, 1, 2].map(j => `<circle cx="${n(px - 1 + j * d * .5)}" cy="${n(py(b) + (b - py(b)) * j * .5 - 1)}" r="${n((3.5 + (j % 2) * 1.500) * k)}" fill="${c.tree}"/>`).join('')
   })
-  s += [[361, 197, .32], [373, 212, .48], [391, 233, .7], [414, 263, 1]].map(([x, y, k]) => `<g transform="translate(${x} ${y}) scale(${k})"><path d="M0 0Q5-22 1-44" stroke="${c.trunk}" stroke-width="4" fill="none"/><g class="palm" style="transform-origin:1px -44px" fill="${c.tree}">${[-168, -140, -100, -62, -20, 12, 165].map(a => `<path d="M0 0Q12-9 26 3Q12-2 0 3z" transform="translate(1 -44) rotate(${a})"/>`).join('')}</g></g>`).join('')
+  s += [[355, 196, .28], [360, 211, .4], [366, 232, .58], [374, 262, .8]].map(([x, y, k]) => `<g transform="translate(${x} ${y}) scale(${k})"><path d="M0 0Q5-22 1-44" stroke="${c.trunk}" stroke-width="4" fill="none"/><g class="palm" style="transform-origin:1px -44px" fill="${c.tree}">${[-168, -140, -100, -62, -20, 12, 165].map(a => `<path d="M0 0Q12-9 26 3Q12-2 0 3z" transform="translate(1 -44) rotate(${a})"/>`).join('')}</g></g>`).join('')
 
+  s += signal // in front of the buildings behind it
   // promenade street lamps
   if (!day) s += [[357, 187, .8], [365, 199, 1.1], [379, 213, 1.5], [396, 232, 2], [415, 256, 2.6]].map(([x, y, k]) => `<circle cx="${x}" cy="${y - 6 * k}" r="${k * 4}" fill="#ffd98a" opacity=".22"/><path d="M${x} ${y}v-${6 * k}" stroke="#1a1c33" stroke-width="${k * .6}"/><circle cx="${x}" cy="${y - 6 * k}" r="${k}" fill="#ffe9b0"/>`).join('')
 
   // treetops below our window
-  s += times(24, i => { const x = 372 + i * 13.500, q = 6 + r() * 7; return `<circle cx="${x.toFixed(0)}" cy="${(264 - r() * 3).toFixed(0)}" r="${q.toFixed(1)}" fill="${c.tree}"/><circle cx="${(x - 2).toFixed(0)}" cy="${(260 - r() * 3).toFixed(0)}" r="${(q * .5).toFixed(1)}" fill="#fff" opacity=".1"/>` })
+  s += times(14, i => { const x = 512 + i * 13, q = 6 + r() * 7; return `<circle cx="${x.toFixed(0)}" cy="${(264 - r() * 3).toFixed(0)}" r="${q.toFixed(1)}" fill="${c.tree}"/><circle cx="${(x - 2).toFixed(0)}" cy="${(260 - r() * 3).toFixed(0)}" r="${(q * .5).toFixed(1)}" fill="#fff" opacity=".1"/>` })
 
   const n = { clear: 1, cloudy: 4, overcast: 8, fog: 3, rain: 8, storm: 9 }[kind]
   const tint = day ? (wet ? '#7f8c98' : gloomy ? '#c3ccd1' : '#fff') : (wet ? '#39415c' : '#6a7299')
@@ -125,7 +178,7 @@ function view({ kind, day }) {
 }
 
 // Three double-hung windows: white casing, wooden sashes, bars only in the upper half.
-const PANES = [110, 322, 534], PW = 196, TOP = 30, BOTTOM = 264
+export const PANES = [110, 322, 534], PW = 196, TOP = 30, BOTTOM = 264
 function sashes(trim, [light, wood, dark], shade) {
   const frame = (x, y, w, h, t, c) => `<rect x="${x + t / 2}" y="${y + t / 2}" width="${w - t}" height="${h - t}" fill="none" stroke="${c}" stroke-width="${t}"/>`
   return PANES.map(x => `<g transform="translate(${x} 0)">`
@@ -151,7 +204,7 @@ function butterfly() {
 
 // ---------- cat: pixel art, every pose stands on (0,0) ----------
 // Shapes are described in scene units, then sampled onto a coarse grid and outlined, so each frame is real pixels.
-const PX = 2.5, INK = '#0a090d', FURS = { fur: '#2f2d37', hi: '#45424f', low: '#24222a', far: '#1e1c23' }
+const PX = 2, INK = '#0d0c0e', FURS = { fur: '#322f33', hi: '#4d494f', low: '#262428', far: '#1f1d21' }
 const ell = (cx, cy, rx, ry) => (x, y) => ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1
 // thick line through [x, y, radius] points
 const cap = (...pts) => (x, y) => pts.slice(1).some(([bx, by, br], i) => {
@@ -163,132 +216,385 @@ const ground = t => (x, y) => y < 0 && t(x, y) // flat where it rests on somethi
 
 // parts: [test, colour, edge?]. 'body' colour is shaded from its own shape; edge draws a line where it overlaps.
 function pixels(parts, { outline = true, skip } = {}) {
-  const grid = new Map(), N = 42, at = i => (i + .5) * PX, near = [[1, 0], [-1, 0], [0, 1], [0, -1]]
-  const each = f => { for (let j = -N; j < N; j++) for (let i = -N; i < N; i++) f(i, j, `${i},${j}`) }
+  const N = 52, S = N * 2, grid = new Array(S * S), at = i => (i - N + .5) * PX, near = [1, -1, S, -S]
+  const each = f => { for (let j = 1; j < S - 1; j++) for (let i = 1; i < S - 1; i++) f(j * S + i, at(i), at(j)) } // the rim stays empty, so neighbours always exist
   for (const [test, colour, edge] of parts) {
-    if (edge) each((i, j, k) => { if (grid.has(k) && !test(at(i), at(j)) && near.some(([a, b]) => test(at(i + a), at(j + b)))) grid.set(k, INK) })
-    each((i, j, k) => { const x = at(i), y = at(j); if (test(x, y)) grid.set(k, colour === 'body' ? !test(x, y - PX * 2) ? FURS.hi : !test(x, y + PX * 2) ? FURS.low : FURS.fur : FURS[colour] ?? colour) })
+    const hit = new Uint8Array(S * S)
+    each((k, x, y) => { if (test(x, y)) hit[k] = 1 })
+    if (edge) each(k => { if (grid[k] && !hit[k] && near.some(d => hit[k + d])) grid[k] = INK })
+    each((k, x, y) => { if (hit[k]) grid[k] = colour === 'body' ? !test(x, y - PX * 2) ? FURS.hi : !test(x, y + PX * 2) ? FURS.low : FURS.fur : FURS[colour] ?? colour })
   }
-  if (outline) { const add = []; each((i, j, k) => { if (!grid.has(k) && !skip?.(at(i), at(j)) && near.some(([a, b]) => grid.has(`${i + a},${j + b}`))) add.push(k) }); add.forEach(k => grid.set(k, INK)) }
-  const runs = {}
-  for (let j = -N; j < N; j++) for (let i = -N; i < N;) { const c = grid.get(`${i},${j}`); let n = 1; if (c) { while (grid.get(`${i + n},${j}`) === c) n++; runs[c] = (runs[c] ?? '') + `M${i} ${j + .5}h${n}` } i += n }
-  return Object.entries(runs).map(([c, d]) => `<path stroke="${c}" d="${d}"/>`).join('')
+  for (let pass = 0; pass < 2; pass++) { const nicks = []; each(k => { if (grid[k]) return; const around = near.map(d => grid[k + d]).filter(Boolean); if (around.length > 2) nicks.push([k, around[0]]) }); nicks.forEach(([k, c]) => { grid[k] = c }) }
+  if (outline) { const add = []; each((k, x, y) => { if (!grid[k] && !skip?.(x, y) && near.some(d => grid[k + d])) add.push(k) }); add.forEach(k => { grid[k] = INK }) }
+  const runs = {} // colour -> path, each run drawn relative to the end of the last
+  for (let j = 0; j < S; j++) for (let i = 0; i < S;) {
+    const c = grid[j * S + i]; let n = 1
+    if (c) { while (i + n < S && grid[j * S + i + n] === c) n++; const r = runs[c]; runs[c] = { d: r ? `${r.d}m${i - r.x}${j - r.y < 0 ? '' : ' '}${j - r.y}h${n}` : `M${i - N} ${j - N + .5}h${n}`, x: i + n, y: j } }
+    i += n
+  }
+  return Object.entries(runs).map(([c, { d }]) => `<path stroke="${c}" d="${d}"/>`).join('')
 }
 
 // Flip-book: [[drawing, seconds], ...] looping on the page clock.
 const flips = new Map()
 function flip(frames) {
   const total = +frames.reduce((a, f) => a + f[1], 0).toFixed(3); let t = 0
-  return `<g transform="scale(${PX})" shape-rendering="crispEdges">${frames.map(([svg, secs], i) => {
-    const a = (t / total * 100).toFixed(2), b = ((t + secs) / total * 100).toFixed(2), key = `${a}|${b}|${total}`; t += secs
+  return `<g class="px">${frames.map(([svg, secs], i) => {
+    const a = (t / total * 100).toFixed(3), b = ((t + secs) / total * 100).toFixed(3), key = `${a}|${b}|${total}`; t += secs
     if (!flips.has(key)) flips.set(key, `f${flips.size}`)
     return `<g class="${flips.get(key)}"${i ? ' opacity="0"' : ''}>${svg}</g>`
   }).join('')}</g>`
 }
 const flipCss = () => [...flips].map(([key, n]) => { const [a, b, total] = key.split('|'); return `@keyframes ${n}{${+a ? `0%{opacity:0}` : ''}${a}%{opacity:1}${+b < 100 ? `${b}%{opacity:0}` : ''}100%{opacity:${+b < 100 ? 0 : 1}}}.${n}{animation:${n} ${total}s step-end infinite}` }).join('')
 
-// ---- heads
-const EAR = '#8a82c2', EAR2 = '#665f9e', EYE = '#d6e58a', EYE2 = '#f3f8c9', WHISKER = '#5a5766'
-const box = (x, y, w = 1, h = 1) => (a, b) => a >= x && a < x + w * PX && b >= y && b < y + h * PX
+// ---- Shoko: plain charcoal coat, golden almond eyes, sturdy build; drawn from the character sheet
+const EAR = '#a87272', EAR2 = '#825656', NOSE = '#c98484', EYE = '#e9b93f', EYE2 = '#fff0b5', WHISKER = '#a39fa6', WHITE = '#f1eef2', TONGUE = '#ee7f92', BOW = '#3f82e8'
+const box = (x, y, w = 1, h = 1) => (a, b) => a >= x && a < x + w * 2.5 && b >= y && b < y + h * 2.5
+const almond = (cx, cy, w, h) => (x, y) => Math.abs(y - cy) <= h * (1 - Math.abs((x - cx) / w) ** 2.8)
 function head(view, X, Y, m = 1) { // m = -1 looks left
   const mv = t => (x, y) => t((x - X) * m, y - Y), p = (t, c, e) => [mv(t), c, e]
-  if (view === 'side') return [
-    p(tri([1, -8], [10, -34], [13, -5]), 'far'),
-    p(tri([-12, -5], [-7, -38], [5, -9]), 'body', true), p(tri([-6, -10], [-5, -31], [2, -11]), EAR), p(tri([-6, -10], [-5, -31], [-3, -11]), EAR2),
-    p((x, y) => ell(0, 0, 14.5, 12.5)(x, y) || ell(11, 4, 7.5, 5.5)(x, y), 'body'),
-    p(ell(7, -1.5, 4, 6), EYE), p(box(5, -6), EYE2), p(box(7.5, -5, 1, 3), INK), p(box(16, 0), EAR),
-    p(box(10, 7.5, 3), INK), p(box(1, 5, 2), WHISKER), p(box(-4, 7.5, 2), WHISKER),
-  ]
-  const back = view === 'back', shut = view === 'sleep' || view === 'blink'
+  const mix = (a, b, w) => a + (b - a) * w, mixTri = (a, b, w) => tri(...a.map((q, i) => [mix(q[0], b[i][0], w), mix(q[1], b[i][1], w)]))
+  // ears: seen from the front (w = 0) to profile (w = 1)
+  const NEAR = [[-19, -1], [-19, -28], [-3, -10]], NEAR2 = [[-13, -4], [-6, -29], [7, -9]], OFF = [[19, -1], [19, -28], [3, -10]], OFF2 = [[13, -5], [11, -26], [1, -9]]
+  const IN = [[-16, -6], [-16.5, -22], [-7, -10]], IN2 = [[-7, -8], [-4.5, -23], [3, -10]]
+  const skull = w => (x, y) => ell(0, 0, mix(19, 16, w), 13.5)(x, y) || ell(0, 4, mix(18, 14, w), 10)(x, y) || ell(12 * w, 5, 8, 6)(x, y)
+  const iris = (x, rx, h = 5) => p(almond(x, -1, rx, h), EYE)
+  if (view === 'side' || view === 30 || view === 60) {
+    const w = view === 'side' ? 1 : view / 90, x1 = mix(-8.5, 7.5, w), x2 = view === 30 ? 11.5 : 14
+    return [
+      p(mixTri(OFF, OFF2, w), view === 30 ? 'body' : 'far'), ...(view === 30 ? [p(tri([15.5, -7], [17, -22], [8, -10]), EAR)] : []),
+      p(mixTri(NEAR, NEAR2, w), 'body', true), p(mixTri(IN, IN2, w), EAR),
+      p(skull(w), 'body'),
+      iris(x1, mix(7, 4.8, w)), p(box(x1 + 2 * w - 1.25, -4.5, 1, 3), INK), p(box(x1 - 3, -4), EYE2),
+      ...(w < 1 ? [iris(x2, view === 30 ? 4.6 : 2.2, 4.4), p(box(x2, -4, 1, 2.6), INK)] : []),
+      p(box(mix(-1.25, 17.5, w), mix(3.5, 2, w)), NOSE), p(box(mix(-3.75, 11, w), 8.5, mix(3, 2, w)), INK),
+      p(box(mix(-23, 1, w), 4.5, 3, .8), WHISKER), p(box(mix(-22, -2, w), 8.5, 3, .8), WHISKER), ...(view === 30 ? [p(box(19, 3, 3, .8), WHISKER), p(box(18, 8, 3, .8), WHISKER)] : []),
+    ]
+  }
+  if (view === 120 || view === 150) { // between side (90) and back (180)
+    const w = (view - 90) / 90
+    return [p(mixTri(OFF2, OFF, w), 'body'), p(mixTri(NEAR2, NEAR, w), 'body', true), p((x, y) => skull(1 - w)(x, y), 'body'), ...(view === 120 ? [p(almond(12.5, -1, 2, 3.5), EYE)] : [])]
+  }
+  const back = view === 'back', cross = view === 'annoyed', yawn = view === 'yawn'
+  const ear = cross ? [[18, -2], [33, -17], [4, -11]] : OFF
+  const inner = cross ? [[17, -5], [28, -14], [9, -9]] : IN.map(([x, y]) => [-x, y])
+  const flipX = (t, s) => t.map(([x, y]) => [x * s, y])
+  const eyes = s => ['sleep', 'blink', 'happy', 'yawn'].includes(view)
+    ? [p((x, y) => { const u = x * s - 8.7, arc = (view === 'sleep' || view === 'blink' ? 1 : -1) * 2.6 * (1 - (u / 5.5) ** 2); return Math.abs(u) < 5.5 && Math.abs(y - arc) < 1.1 }, WHISKER)]
+    : [p(almond(8.9 * s, -1, 7, 5.6), EYE), p(box(8.9 * s - 1.25, -5, 1, 3.4), INK), p(box(8.9 * s - 4.5, -4), EYE2),
+      ...(cross ? [p((x, y) => y < 1 - Math.abs(x) * .16 && y > -8 && Math.abs(x - 8.9 * s) < 7.5, 'fur')] : [])]
+  const mouth = yawn || view === 'happy' ? [p(ell(0, yawn ? 9.5 : 9, yawn ? 5.5 : 6, yawn ? 5.5 : 4), '#4a1c22'), p(ell(0, yawn ? 12 : 10.5, 3.6, 2.4), TONGUE), ...(yawn ? [-1, 1].map(s => p(box(3 * s - 1, 5, .8), WHITE)) : [])]
+    : view === 'blep' ? [p(box(-3.75, 8, 3), INK), p(box(-1.25, 10, 1.2, 1.4), TONGUE)] : [p(box(-1.25, 6.5), INK), p(box(-3.75, 8.5, 3, .8), INK)]
   return [
-    ...[-1, 1].flatMap(s => [p(tri([17 * s, -3], [14 * s, -38], [2 * s, -10]), 'body'), ...(back ? [] : [p(tri([14 * s, -8], [13 * s, -31], [5.5 * s, -11]), EAR), p(tri([14 * s, -8], [13 * s, -31], [11 * s, -9]), EAR2)])]),
-    p(ell(0, 0, 18, 13), 'body'),
+    ...[-1, 1].flatMap(s => [p(tri(...flipX(ear, s)), 'body'), ...(back ? [] : [p(tri(...flipX(inner, s)), EAR)])]),
+    p(skull(0), 'body'),
     ...(back ? [] : [
-      ...[-1, 1].flatMap(s => shut ? [p(box(8 * s - 5, 0, 4), EYE), p(box(8 * s - 5, -2.5), EYE)] : [p(ell(8.8 * s, -.5, 6.5, 6.8), EYE), p(box(8.8 * s - 5, -5, 2), EYE2), p(box(7.5 * s - (s < 0 ? 2.5 : 0), -5, 1, 3), INK)]),
-      p(box(-1.25, 5), EAR), p(box(-3.75, 7.5, 3), INK),
-      ...[-1, 1].flatMap(s => [p(box(21 * s - 2.5, 2.5, 2), WHISKER), p(box(26 * s - 2.5, 0, 2), WHISKER), p(box(20 * s - 2.5, 7.5, 2), WHISKER), p(box(25 * s - 2.5, 10, 2), WHISKER)]),
+      ...eyes(-1), ...eyes(1), p(box(-1.25, 3.5), NOSE), ...mouth,
+      ...[-1, 1].flatMap(s => [p(cap([17 * s, 4, .9], [27 * s, 2, .9]), WHISKER), p(cap([16 * s, 8, .9], [26 * s, 10, .9]), WHISKER)]),
     ]),
   ]
 }
-
-// ---- legs. [hip x, phase in seconds, on the far side?]. presses() uses the same numbers, so keys sink under real steps.
-const STEP = .6, FAR = 7, LEGS = [[-20, .15, true], [24, .45, true], [-28, .45, false], [31, .15, false]]
-function legShape([x, delay], t) {
-  const q = ((t + delay) / STEP) % 1, a = (q < .55 ? -24 + 46 * q / .55 : 22 - 46 * (q - .55) / .45) * Math.PI / 180
-  const b = a + (q < .55 ? 0 : Math.sin((q - .55) / .45 * Math.PI) * 48 * Math.PI / 180)
-  const kx = x - 13 * Math.sin(a), ky = -30 + 13 * Math.cos(a), fx = kx - 13 * Math.sin(b), fy = ky + 13 * Math.cos(b)
-  return cap([x, -32, 6], [kx, ky, 4.2], [fx, fy, 3.2], [fx + 4, fy + .4, 3])
+// Collar and bow, placed from the head so they go wherever the neck goes. Shown only while he is wearing them.
+// [dx, dy] slides it onto the neck in poses where the body is behind the head.
+function bow(view, X, Y, m, [dx, dy] = [0, 0]) {
+  if (view === 'sleep') return '' // tucked under his chin
+  const loops = (x, y, w, h) => [[tri([x + 1, y], [x - w, y - h], [x - w, y + h]), BOW], [tri([x - 1, y], [x + w, y - h], [x + w, y + h]), BOW], [box(x - w + 2, y - 2.5), '#a9d0ff'], [box(x + w - 4.5, y - 2.5), '#a9d0ff'], [ell(x, y, 2.8, 3.2), '#f4f8ff']]
+  X += dx; Y += dy
+  const turn = typeof view === 'number' ? Math.sin(view * Math.PI / 180) : 0
+  const parts = turn ? [[cap([X - m * 9, Y + 10, 2.2], [X + m * (10 - 5 * turn), Y + 12, 2.2]), BOW], ...(view < 90 ? loops(X + m * 3 * turn, Y + 16, 11 - 3 * turn, 7 - turn) : view === 120 ? [[tri([X + m * 4, Y + 15], [X + m * 12, Y + 10], [X + m * 12, Y + 21]), BOW]] : [])]
+    : view === 'back' ? [[cap([X - 8, Y + 12, 2.2], [X + 8, Y + 12, 2.2]), BOW]]
+    : view === 'side' ? [[cap([X - m * 17, Y + 8, 2.2], [X - m * 5, Y + 18, 2.2]), BOW], ...loops(X - m * 5, Y + 19, 7.5, 5.5)]
+    : [[cap([X - 10, Y + 11, 2.2], [X + 10, Y + 11, 2.2]), BOW], ...loops(X, Y + 16, 11, 7)]
+  return `<g class="bow">${pixels(parts)}</g>`
 }
-const TRUNK = cap([-31, -36, 9], [-4, -34, 9.5], [26, -38, 9.5]), NECK = cap([26, -40, 8], [40, -55, 7])
-const strides = far => flip(Array.from({ length: 8 }, (_, i) => [pixels(LEGS.filter(l => l[2] === far).map(l => [legShape(l, (i + .5) * STEP / 8), far ? 'far' : 'fur']), far ? {} : { skip: TRUNK }), STEP / 8]))
-const wag = (shape, secs = .22) => flip([-1, -.5, 0, .5, 1, .5, 0, -.5].map(k => [pixels([[shape(k), 'fur']]), secs]))
+const still = (parts, skip) => `<g class="px">${pixels(parts, { skip })}</g>`
+const headAt = (yaw, X, Y, face, neck) => {
+  const a = Math.abs(yaw), m = yaw < 0 ? -1 : 1, view = face ?? (a === 0 ? 'front' : a === 90 ? 'side' : a === 180 ? 'back' : a)
+  return (neck === null ? '' : bow(view, X, Y, m, neck)) + pixels(head(view, X, Y, m))
+}
+// Head with its bow, turning through every angle in between.
+// looks: [yaw, seconds, face?]; yaw 0 = at you, 90 = profile right, -90 = profile left, 180 = facing away
+function turning(move, X, Y, looks, neck) {
+  const frame = (yaw, pose, dip = 0) => `<g class="${move}">${headAt(yaw, X, Y + dip, pose, neck)}</g>`
+  const frames = looks.flatMap(([yaw, secs, pose], i) => {
+    let to = looks[(i + 1) % looks.length][0]
+    if (Math.abs(yaw) === 180) yaw = Math.sign(to || 1) * 180 // leave the way he is about to look
+    if (Math.abs(to) === 180) to = Math.sign(yaw || 1) * 180
+    const n = Math.abs(to - yaw) / 30, mids = Array.from({ length: Math.max(0, n - 1) }, (_, k) => {
+      const q = (k + 1) / n // slow out, quick through the middle, slow in; chin dips half way
+      return [frame(yaw + Math.sign(to - yaw) * 30 * (k + 1), undefined, Math.sin(q * Math.PI) > .8 ? PX : 0), +(.055 + .06 * Math.abs(2 * q - 1)).toFixed(3)]
+    })
+    return [[frame(yaw, pose), secs], ...mids]
+  })
+  return flip(frames)
+}
 
-const SEAT = [[ell(-11, -9, 9, 10), 'body'], [ell(11, -9, 9, 10), 'body'], [cap([0, -50, 6], [0, -34, 9.5], [0, -12, 12]), 'body']].map(([t, c]) => [ground(t), c])
+// ---- legs: a real cat walk. One paw lands at a time (hind, front, other hind, other front), each planted for
+// about 2/3 of the stride. Paw positions come first, then the joints are solved to reach them, so paws never skate.
+// Body, paws and keys all tick on the same FRAME, so a key sinks on the very tick its paw touches down.
+const STEP = 1, FRAME = .05, FAR = 7, PLANTED = .65, SPEED = 58.7, REACH = SPEED * STEP * PLANTED
+// [hip or shoulder x, phase in seconds, on the far side?, hind leg?]
+export const LEGS = [[-24, .5, true, true], [30, .25, true, false], [-27, 0, false, true], [28, .75, false, false]]
+// two bones from a to b; bend = 1 puts the joint in front, -1 behind
+function elbow([ax, ay], [bx, by], l1, l2, bend) {
+  const dx = bx - ax, dy = by - ay, d = Math.min(Math.hypot(dx, dy), l1 + l2 - .01), k = (l1 * l1 - l2 * l2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, l1 * l1 - k * k)) * bend, L = Math.hypot(dx, dy)
+  return [ax + dx / L * k + dy / L * h, ay + dy / L * k - dx / L * h]
+}
+function joints([x, delay, , hind], t) {
+  const q = ((t + delay) / STEP + 1e-6) % 1, down = q < PLANTED, u = (q - PLANTED) / (1 - PLANTED)
+  const lift = down ? 0 : Math.sin(Math.PI * u) * (hind ? 6 : 8)
+  const px = x + (hind ? 5 : 1) + (down ? REACH / 2 - REACH * q / PLANTED : -REACH / 2 + REACH * (1 - Math.cos(Math.PI * u)) / 2), py = -3 - lift
+  const peel = down ? Math.max(0, q / PLANTED - .7) / .3 : 1 - u // heel rises as the paw gets ready to leave
+  const ankle = hind ? [px - 7 + 3 * peel, py - 9 - 2 * peel] : [px - 1 + 5 * (down ? 0 : Math.sin(Math.PI * Math.min(1, u * 1.25))), py - 5 - (down ? 2 * peel : 0)]
+  const top = [x, -33], mid = hind ? elbow(top, ankle, 14, 15, 1) : elbow(top, ankle, 14.5, 16, -1)
+  return { top, mid, ankle, px, py, lift, down, fold: down ? 0 : Math.sin(Math.PI * Math.min(1, u * 1.25)) }
+}
+function legShapes(l, t) {
+  const { top, mid, ankle, px, py, lift, down, fold } = joints(l, t), [, , far, hind] = l, c = far ? 'far' : 'fur'
+  return [
+    [hind ? cap([...top, far ? 5.5 : 9], [...mid, 5.2]) : far ? cap([...top, 5.5], [...mid, 4.4]) : cap([top[0] + (px - top[0]) * .12, down ? -42 : -40, 5], [...top, 7], [...mid, 4.6]), c], // haunch, or shoulder blade rolling over the planted leg
+    [cap([...mid, hind ? 4.6 : 4.2], [...ankle, 3]), c], [cap([...ankle, 2.9], [px, py, 3]), c],
+    [cap([px - .5, py, 3], [px + 4 - fold * (hind ? 2 : 5), py + .2 + fold * 2, 2.8]), far ? 'far' : 'hi'],
+  ]
+}
+const trunkAt = t => { const b = Math.cos(4 * Math.PI * t / STEP); return cap([-29, -35.5 - b, 11], [-4, -33.5, 11], [26, -35.5 + b, 11.5]) }
+const TRUNK = trunkAt(STEP / 8), NECK = cap([28, -40, 9], [44, -47, 8])
+const contact = ({ px, lift }) => `<ellipse cx="${((px + 1.5) / PX).toFixed(1)}" cy="0" rx="${(3.4 - lift * .15).toFixed(1)}" ry=".8" fill="#000" opacity="${(.42 - lift * .04).toFixed(2)}"/>`
+const strides = far => flip(Array.from({ length: Math.round(STEP / FRAME) }, (_, i) => { const t = (i + .5) * FRAME, mine = LEGS.filter(l => l[2] === far); return [mine.map(l => contact(joints(l, t))).join('') + pixels(mine.flatMap(l => legShapes(l, t)), far ? {} : { skip: TRUNK }), FRAME] }))
+const shade = (rx, x = 0) => `<ellipse cx="${x}" cy="-2" rx="${rx}" ry="5" fill="#000" opacity=".2"/>`
+const wag = (pts, secs = .22, skip) => flip([-1, -.5, 0, .5, 1, .5, 0, -.5].map(k => [pixels([[cap(...pts(k).map(([x, y, r]) => [x, y, r + .5])), 'body']], { skip }), secs]))
+const TAILROOT = () => cap(...tailOf(STAND).slice(0, 3).map(([a, h]) => [a, -h, 4.6])) // no line where the tail joins
 const POSES = {
-  // on top of the monitor, tail dangling over the screen
-  lie: () => {
-    const body = [[ground(cap([-22, -13, 13], [8, -14, 14], [36, -13, 14])), 'body'], [ground(ell(35, -11, 15, 12)), 'body', true], [cap([-24, -5, 4], [-26, 12, 3.6]), 'fur', true], [cap([-30, -4, 4], [-58, -3.5, 3.6]), 'fur', true]]
-    const v = (view, m) => pixels([...body, ...head(view, -42, -25, m)])
-    return wag(k => cap([46, -8, 4], [54, 2, 3.6], [55 + k * 3, 32, 3.2], [52 + k * 8, 56, 3.2], [58 + k * 10, 66, 3.2])) + flip([[v('side', -1), 4], [v('front'), 2.6], [v('blink'), .16], [v('front'), 1.6], [v('side', -1), 3], [v('side', 1), 2.4]])
-  },
-  // curled up asleep
-  curl: () => flip([20, 21.5].map(ry => [pixels([[ground(ell(6, -14, 43, ry + 2)), 'body'], [ground(ell(28, -12, 19, 15)), 'body', true], [ground(cap([45, -9, 5], [24, -5, 4.4], [-4, -5, 3.6])), 'fur', true], ...head('sleep', -25, -13)]), 1.6]))
-    + [0, 1, 2].map(i => `<text class="zzz" style="animation-delay:-${i}s;font-size:${11 + i * 3}px" x="-4" y="-46">z</text>`).join(''),
   // in profile, with a glance at you now and then
-  walk: () => {
-    const v = view => pixels([[TRUNK, 'body'], [NECK, 'fur'], ...head(view, 45, -61)])
-    return `<g transform="translate(0 -${FAR})">${strides(true)}</g>` + wag(k => cap([-36, -39, 4], [-50, -45, 3.4], [-57 + k * 2, -62, 3.2], [-54 + k * 5, -80, 3]), .12)
-      + flip([[v('side'), 2.8], [v('front'), 1.3], [v('side'), 2.1]]) + strides(false)
-  },
-  jump: () => flip([[pixels([[cap([24, -28, 4.5], [55, -17, 3.4]), 'far'], [cap([-28, -24, 5], [-50, -9, 3.4]), 'far'], [cap([-40, -30, 4], [-62, -40, 3.4], [-82, -37, 3]), 'fur'],
-    [cap([-34, -28, 9], [0, -33, 9], [30, -37, 9]), 'body'], [cap([30, -34, 5], [64, -29, 3.4]), 'fur'], [cap([-36, -26, 6], [-62, -17, 3.4]), 'fur'], ...head('side', 47, -46)]), 1]]),
-  // sitting and looking straight at you
-  sit: () => {
-    const paws = [[box(-1.25, -25, 1, 9), INK], [ground(ell(-6, -3, 5.5, 4)), 'hi'], [ground(ell(6, -3, 5.5, 4)), 'hi'], [box(-1.25, -5, 1, 2), INK]]
-    const v = (view, m) => pixels([...SEAT, ...paws, ...head(view, 0, -62, m)])
-    return wag(k => cap([14, -6, 4], [30, -10, 3.4], [41, -24 - k * 2, 3.2], [48 + k * 3, -40 - k * 2, 3.2])) + flip([[v('front'), 2.4], [v('blink'), .16], [v('front'), 1.5], [v('side'), 1.94]])
-  },
-  // from behind, watching the weather, turning its head to follow things
-  watch: () => {
-    const v = (view, m) => pixels([...SEAT, [box(-1.25, -40, 1, 7), 'low'], ...head(view, 0, -62, m)])
-    return wag(k => cap([13, -5, 4], [28, -1, 3.6], [32 + k * 3, 16, 3.2], [27 + k * 7, 32, 3.2]), .26) + flip([[v('back'), 2.6], [v('side', -1), 2.2], [v('back'), 1.6], [v('side', 1), 1.8]])
+  climb: () => POSES.walk(0, .196),
+  walk: (_, rise = 0) => {
+    const on = (g, up) => `<g transform="matrix(1 ${-rise} 0 1 0 ${-up})">${g}</g>`
+    return shade(46, 2) + on(strides(true), FAR) + wag(k => tailOf({ ...STAND, tail: STAND.tail.map((d, i) => d + k * i * 4) }).map(([a, h], i) => [a, -h, 4.5 - i * .28]), STEP / 8, TRUNK)
+      + flip(Array.from({ length: 10 }, (_, i) => [pixels([[trunkAt((i + .5) * STEP / 10), 'body'], [NECK, 'fur']], { skip: TAILROOT() }), STEP / 10])) + on(strides(false), 0) + turning('nod', ...STAND.head.map((v, i) => i ? -v : v), [[90, 8]], [-6.8, -4])
   },
 }
 
-// The cat's loop: [pose, seconds, fromX, fromY, toX, toY]. Edit this list to change its routine.
-export const ROUTINE = [
-  ['lie', 16, 470, 337],
-  ['jump', .9, 480, 337, 650, 598],
-  ['walk', 9, 650, 598, 192, 598],
-  ['sit', 6, 190, 598],
-  ['curl', 14, 188, 598],
-  ['jump', .9, 192, 598, 255, 272],
-  ['walk', 6, 255, 272, 560, 272],
-  ['watch', 10.2, 565, 272],
-  ['curl', 10, 565, 272],
-  ['jump', .8, 555, 272, 470, 337],
-]
+// The cat's loop: [pose, seconds, fromX, fromY, toX, toY]. Edit this list to change his routine.
+// Keep times on the FRAME grid and the total a whole number of STEPs (test.mjs checks).
+// ---- one body for everything but walking and leaping. Points are [forward, height(, radius)] in the cat's own
+// frame; the body can face any way (yaw: 90 right, -90 left, 0 at you, 180 away), front and back turning separately,
+// so the spine bends in a turn. The tail hangs off the hips as a chain of angles, so it cannot come loose.
+const gait = (t, dir) => { // the paws exactly as the walk has them at time t
+  const f = (far, hind) => { const { px, py } = joints(LEGS.find(l => l[2] === far && l[3] === hind), t); return [px, -py] }, left = dir < 0
+  return { fl: f(!left, false), fr: f(left, false), hl: f(!left, true), hr: f(left, true) }
+}
+const STAND = { hip: [-29, 35.5, 11], mid: [-4, 33.5, 11], chest: [26, 35.5, 11.5], head: [50, 53], tb: [-8, 4], hock: 0, tail: [198, 222, 226, 203, 168], wag: 0 } // head low and forward, tail hanging
+const SIT = { hip: [2, 13, 14], mid: [12, 25, 13], chest: [25, 41, 10.5], head: [33, 62], tb: [-11, -6], hock: 1, tail: [188, 184, 176, 160, 135], fl: [30, 3], fr: [28, 3], hl: [18, 3], hr: [16, 3] }
+const SPHINX = { hip: [-12, 14, 14.5], mid: [8, 15, 13], chest: [30, 16, 11.5], head: [44, 34], tb: [-12, -6], hock: 1, tail: [190, 187, 183, 172, 155], fl: [52, 3], fr: [48, 3], hl: [4, 3], hr: [2, 3] }
+const CURL = { hip: [-10, 15, 16.5], mid: [8, 16, 16.5], chest: [26, 13, 13], head: [38, 14], tb: [-13, -6], hock: 1, tail: [225, 290, 345, 358, 362], fl: [46, 3], fr: [42, 3], hl: [6, 3], hr: [4, 3] }
+const BOWED = { hip: [-12, 36, 11], mid: [10, 24, 10.5], chest: [32, 14, 10], head: [46, 31], tb: [-7, 6], hock: 0, tail: [140, 122, 100, 78, 62], fl: [58, 3], fr: [54, 3], hl: [-4, 3], hr: [-6, 3] }
+const CROUCH = { hip: [-20, 18, 12], mid: [0, 19, 11], chest: [22, 23, 10], head: [38, 38], tb: [-9, 2], hock: .6, tail: [196, 190, 176, 158, 138], fl: [30, 3], fr: [27, 3], hl: [-6, 3], hr: [-8, 3] }
+const LOUNGE = { hip: [-22, 16, 16], mid: [-2, 15, 12.5], chest: [20, 20, 12], head: [32, 41], tb: [-12, -7], hock: 1, tail: [200, 232, 262, 285, 320], fl: [44, 3], fr: [40, 3], hl: [-6, 3], hr: [-8, 3] }
+const ahead = (pose, d) => Object.fromEntries(Object.entries(pose).map(([k, v]) => [k, ['hip', 'mid', 'chest', 'head', 'fl', 'fr', 'hl', 'hr'].includes(k) ? [v[0] + d, ...v.slice(1)] : v]))
+const facing = yaw => ({ front: yaw, rear: yaw, look: yaw })
 
-// A whole number of steps, so paws and keys stay in sync every time round.
+// ---- actions: [seconds, { part: where it is by then }]. A part left out keeps going to its next mention.
+const shift = (t, keys) => keys.map(([k, v]) => [k + t, v])
+// head turns are quick flicks with long rests between: [when, yaw]
+const looks = list => list.flatMap(([t, yaw], i) => [...(i ? [[t, { look: list[i - 1][1] }]] : []), [t + (i ? .35 : 0), { look: yaw }]])
+// stop, draw the back paws in one at a time, fold the hips down, let them settle, tail last
+const pace = (keys, k, until = 99) => keys.map(([t, v]) => [t <= until ? t * k : t, v])
+const sitDown = (feet, yaw) => pace([
+  [0, { ...STAND, ...feet, look: yaw }], [.3, { fl: [30, 3], fr: [28, 3], head: [43, 62], chest: [26, 38, 10], hl: feet.hl, hr: feet.hr, hip: [-27, 35, 10.5], hock: 0 }],
+  [.5, { hl: [0, 8] }], [.7, { hl: [18, 3], hr: feet.hr, hip: [-17, 29, 12], mid: [1, 33, 11], hock: .4 }], [.9, { hr: [2, 7] }],
+  [1.1, { hr: [16, 3] }], [1.45, { hip: [2, 12, 14.5], hock: 1, mid: [13, 27, 13], chest: [26, 43.5, 10.5], head: [35, 66.5] }], [2.1, { ...SIT, tail: SIT.tail.map(d => d - 8) }], [2.6, { tail: SIT.tail }], // sits up tall, then sinks into it
+], .6)
+// weight forward, hips up, step back out
+const standUp = (feet, yaw) => pace([
+  [0, { ...SIT, look: yaw }], [.3, { chest: [29, 38, 10], head: [41, 59], hip: SIT.hip, mid: SIT.mid, hl: SIT.hl, hr: SIT.hr, hock: 1, fl: SIT.fl, fr: SIT.fr }],
+  [.65, { hip: [-16, 32, 11], mid: [2, 34, 10.5], hock: .2, hl: [4, 7], hr: SIT.hr }], [.85, { hl: feet.hl, hr: [0, 7], fl: SIT.fl, fr: SIT.fr }], [1.1, { ...STAND, ...feet }],
+], 1)
+// front paws walk out, elbows down, a moment as a sphinx, then the hips tuck in, head sinks and the tail wraps round
+const lieDown = pace([
+  [0, { ...SIT, look: -90 }], [.25, { fl: SIT.fl, head: [37, 57] }], [.45, { fl: [42, 7], fr: SIT.fr, chest: SIT.chest, hip: SIT.hip, mid: SIT.mid }], [.65, { fl: [52, 3] }], [.8, { fr: [40, 7] }], [1, { fr: [48, 3], hl: SIT.hl, hr: SIT.hr }],
+  [1.5, { chest: [30, 15, 11.5], mid: SPHINX.mid, head: [45, 32], hip: [-10, 14, 14.5] }], [1.8, { ...SPHINX, look: -90 }], [2.7, { ...SPHINX, look: -60 }],
+  [3.4, { hip: CURL.hip, mid: CURL.mid, hl: CURL.hl, hr: CURL.hr, chest: SPHINX.chest, head: [43, 27] }], [3.9, { look: 0 }], [4.3, { ...CURL, look: 0 }],
+], .6, 1.8)
+// head up, look about, paws reach out, bottom rises into the stretch, then step forward out of it
+const wakeUp = feet => [
+  [0, { ...CURL, look: 0 }], [.6, { head: [41, 24], chest: CURL.chest }], [1.3, { head: [41, 25], look: 0, tail: CURL.tail, hip: CURL.hip, mid: CURL.mid, hl: CURL.hl, hr: CURL.hr, fl: CURL.fl, fr: CURL.fr }],
+  [1.9, { ...SPHINX, look: -60 }], [2.3, { fl: BOWED.fl, fr: SPHINX.fr, hip: SPHINX.hip, mid: SPHINX.mid, hl: SPHINX.hl, hr: SPHINX.hr, hock: 1 }], [2.5, { fr: BOWED.fr }],
+  [3.3, { ...BOWED, look: -60 }], [4, { chest: [32, 12.5, 10], head: [48, 29], hip: [-13, 38, 11], fl: [59, 3], fr: [55, 3] }], [4.9, { ...BOWED, look: -90 }],
+  [5.8, { ...ahead(STAND, 24), ...ahead(feet, 24) }],
+]
+// head first, then shoulders, then hips; the paws step round underneath
+const turnRound = (from, to, a, b) => [
+  [0, { ...STAND, ...a, ...facing(from) }], [.1, { front: from }], [.3, { rear: from, fl: [29, 8], hl: a.hl, hr: a.hr, fr: a.fr, head: [41, 58], chest: [22, 37, 10] }], [.45, { look: to, fl: [28, 3] }],
+  [.6, { fr: [29, 8], hip: [-23, 35, 10.5] }], [.75, { fr: b.fr, hl: [-22, 8], head: [41, 58], chest: [22, 37, 10] }], [.9, { front: to, hl: b.hl, hip: [-23, 35, 10.5] }], [1.05, { hr: [-22, 8] }], [1.3, { ...STAND, ...b, ...facing(to) }],
+]
+const gather = (pose, t = .8) => [[0, pose], [t * .7, { ...CROUCH, hip: [-22, 16, 12], look: 90 }], [t, CROUCH]] // weight back, ready to spring
+const tilt = (pose, deg, keep = []) => { const c = Math.cos(rad(deg)), s = Math.sin(rad(deg)), turn = (a, h, oh) => [a * c - (h - oh) * s, a * s + (h - oh) * c + oh]; return Object.fromEntries(Object.entries(pose).map(([k, v]) => [k, keep.includes(k) ? v : k === 'tail' ? v.map(d => d + deg) : k === 'tb' ? turn(...v, 0) : ['hip', 'mid', 'chest', 'head', 'fl', 'fr', 'hl', 'hr'].includes(k) ? [...turn(v[0], v[1], 32), ...v.slice(2)] : v])) }
+const PUSH = { hip: [-20, 27, 11.5], mid: [3, 32, 10.5], chest: [28, 38, 10.5], head: [50, 54], tb: [-8, 1], hock: .1, tail: [190, 196, 190, 178, 165], fl: [46, 18], fr: [42, 15], hl: [-30, 3], hr: [-33, 3] }
+const STRETCH = { hip: [-29, 32, 10.5], mid: [0, 34, 10], chest: [30, 35, 10.5], head: [53, 46], tb: [-8, 2], hock: 0, tail: [184, 180, 174, 168, 162], fl: [57, 27], fr: [53, 23], hl: [-54, 19], hr: [-50, 16] }
+const REACH_DOWN = { hip: [-24, 34, 11], mid: [2, 36, 10.5], chest: [28, 34, 10.5], head: [50, 44], tb: [-7, 5], hock: .2, tail: [165, 155, 145, 135, 128], fl: [42, 8], fr: [37, 9], hl: [-34, 12], hr: [-30, 11] }
+const LANDED = { hip: [-22, 37, 11], mid: [3, 31, 11], chest: [25, 24, 10.5], head: [44, 33], tb: [-7, 6], hock: .1, tail: [135, 120, 105, 92, 80], fl: [35, 3], fr: [31, 3], hl: [-27, 15], hr: [-23, 13] }
+const TUCK = { hip: [-16, 27, 12], mid: [2, 31, 11], chest: [24, 33, 10.5], head: [42, 49], tb: [-9, 0], hock: .5, tail: [215, 222, 216, 200, 180], fl: [38, 10], fr: [34, 9], hl: [-8, 8], hr: [-12, 7] }
+const hindLand = [[0, LANDED], [.12, { hl: [-10, 3], chest: [24, 23, 10.5], fl: LANDED.fl, fr: LANDED.fr }], [.17, { hr: [-13, 3] }], [.26, { hip: [-21, 23, 12], mid: [1, 25, 11], head: [43, 38], hock: .5 }]] // back paws swing in under him
+const CLIPS = {
+  jump: (t0, d, wet, [, , , y0, , y1]) => [[0, { ...CROUCH, ...facing(90), air: 1, dangle: 1 }], ...(y1 < y0
+    ? [[.16, tilt(PUSH, 18, ['hl', 'hr'])], [.4, tilt(STRETCH, 50)], [.64, tilt(TUCK, 32)], [.8, tilt(TUCK, 10)], [d, CROUCH]]
+    : [[.13, PUSH], [.32, tilt(STRETCH, 4)], [.6, tilt(REACH_DOWN, y1 - y0 > 150 ? -34 : -18)], [d, LANDED]])],
+  perch: (t0, d, wet) => [[0, { ...LOUNGE, ...facing(90), dangle: 1, wag: 1 }], ...looks([[0, 0], [6, 60], [10, 0], [17, 90], [21, 0]]), [d - 1.2, { ...LOUNGE, wag: 1, look: 0 }], ...shift(d - .9, gather({ ...LOUNGE, wag: 0, look: 90 }, .9)), [d, { ...facing(90) }],
+    { face: [[3, 'blink'], [3.2], [12, 'happy'], [14], [19, 'blink'], [19.2]] }],
+  settle: () => [...hindLand, [0, { ...facing(90), dangle: 1, wag: 0 }], [.55, { chest: [21, 19, 11.5], fr: LANDED.fr, fl: [38, 7] }], [.8, { fl: LOUNGE.fl }], [1, { fr: LOUNGE.fr }], [1.1, { hip: LOUNGE.hip, mid: LOUNGE.mid, look: 90 }], [1.5, { ...LOUNGE, look: 0 }], [1.8, { ...LOUNGE, wag: 1, ...facing(90), look: 0 }]],
+  deskLand: (t0, d) => [...hindLand, [0, { ...facing(90) }], [.55, { ...STAND, ...gait(t0, 1), ...facing(90) }], ...shift(.6, turnRound(90, -90, gait(t0, 1), gait(t0 + d, -1)))],
+  deskLife: (t0, d, wet) => [[0, { ...facing(-90) }], ...sitDown(gait(t0, -1), -90), ...shift(2.3, looks([[0, -90], [0, 0], [4, -60], [6, 0]])), [2, { wag: 0 }], [3, { wag: 1 }], [11, { wag: 1 }], [12, { ...SIT, wag: 0, look: 0 }], [14.1, { ...SIT, look: 0 }], ...shift(14.5, lieDown), [38.8, CURL], ...shift(38.8, wakeUp(gait(t0 + d, -1))), [d, { front: -90, rear: -90 }],
+    { face: [[5, 'blink'], [5.2], ...(wet ? [[2.8, 'annoyed'], [6.2], [8.8, 'annoyed'], [11.8]] : [[8.8, 'happy'], [10.6]]), [12, 'yawn'], [14], [17.9, 'blink'], [18.8, 'sleep'], [39.1, 'blink'], [39.5], [42.3, 'happy'], [43.5]] }],
+  peek: (t0, d, wet) => [...sitDown(gait(t0, 1), 90), [0, { front: 90, rear: 90 }], ...shift(1.1, looks([[0, 90], [0, 0], [1.5, 30]])), ...shift(d - .8, gather({ ...SIT, look: 90 })), [d, facing(90)], { face: [[2, 'blink'], [2.2], ...(wet ? [[2.3, 'annoyed'], [2.9]] : [])] }],
+  deskTurn: (t0, d) => turnRound(-90, 90, gait(t0, -1), gait(t0 + d, 1)),
+  sillLand: (t0, d, wet) => [[0, { ...CROUCH, ...facing(90) }], [.5, { ...STAND, ...gait(t0, 1), ...facing(90) }], ...shift(.6, turnRound(90, -90, gait(t0, 1), gait(t0, -1))), ...shift(1.9, sitDown(gait(t0, -1), -90)), [3, { wag: 0 }], ...shift(4.1, looks([[0, -90], [0, 0], [3.6, -90]])), [5, { wag: 1 }], [7.5, { wag: 1 }], [8.4, { wag: 0, ...SIT }], ...shift(d - 1.1, standUp(gait(t0 + d, -1), -90)), [d, facing(-90)],
+    { face: wet ? [[4.6, 'annoyed'], [7.6]] : [[5.4, 'happy'], [7]] }],
+  sillLife: (t0, d) => [[0, { ...STAND, ...gait(t0, -1), ...facing(-90) }], [.4, { look: -180 }], [.9, { front: -180, hip: [-20, 35, 10.5] }], [1.3, { rear: -180 }], ...shift(1.3, sitDown(gait(t0, -1), -180)).slice(1).map(([t, { tail, ...v }]) => [t, v]), [1.6, { tail: [175, 200, 220, 230, 235] }], [1.7, { dangle: 1 }], [2.9, { tail: [200, 262, 268, 272, 275], wag: 0 }], [4, { wag: 1 }],
+    ...shift(4, looks([[0, -180], [3, -150], [6, -180], [9, 150], [11.5, 180]]).map(([t, v]) => [t, { look: v.look > 0 ? v.look - 360 : v.look }])), [18, { wag: 1, look: -180 }], [19, { ...SIT, tail: [200, 262, 268, 272, 275], wag: 0, look: -180, front: -180, rear: -180 }],
+    [19.9, { dangle: 1 }], [20.5, { dangle: 0 }], [19.5, { look: -90 }], [19.9, { front: -90 }], [20.4, { rear: -90, ...SIT, look: -90 }], [20.8, { look: 0 }], [23.2, { ...SIT, look: 0 }], ...shift(23.6, lieDown), [43.9, CURL], ...shift(43.9, wakeUp(gait(t0 + d, -1))), [d, { front: -90, rear: -90 }],
+    { face: [[21, 'yawn'], [23], [27, 'blink'], [27.9, 'sleep'], [44.2, 'blink'], [44.6], [47.4, 'happy'], [48.6]] }],
+  sillTurn: (t0, d) => [...turnRound(-90, 90, gait(t0, -1), gait(t0, 1)), ...shift(1.4, gather({ ...STAND, ...gait(t0, 1), ...facing(90) })), [d, facing(90)]],
+}
+export const NAPS = { deskLife: [12, 18.8, 38.8], sillLife: [21, 27.9, 43.9] } // [yawn starts, asleep, wakes]
+
+// A clip at time t -> every part's position
+const lerp = (a, b, q) => Array.isArray(a) ? a.map((v, i) => v + (b[i] - v) * q) : a + (b - a) * q
+function tracks(keys) {
+  const out = {}
+  keys.filter(Array.isArray).map((k, i) => [...k, i]).sort((a, b) => a[0] - b[0] || a[2] - b[2]).forEach(([t, parts]) => { for (const [k, v] of Object.entries(parts)) { const tr = out[k] ??= []; if (tr.length && t - tr.at(-1)[0] < 1e-6) tr.pop(); tr.push([t, v]) } })
+  return out
+}
+const along = (track, t) => {
+  let i = track.length - 1; while (i > 0 && track[i][0] > t + 1e-6) i--
+  const [a, v] = track[i], n = track[i + 1]; if (!n || t <= a) return v
+  const h = n[0] - a, u = (t - a) / h, of = (j, c) => c < 0 ? track[j][1] : track[j][1][c]
+  const speed = (j, c) => { if (!j || j === track.length - 1) return 0; const p = (of(j, c) - of(j - 1, c)) / (track[j][0] - track[j - 1][0]), q = (of(j + 1, c) - of(j, c)) / (track[j + 1][0] - track[j][0]); return p * q <= 0 ? 0 : 2 * p * q / (p + q) }
+  const at = c => of(i, c) * (1 + 2 * u) * (1 - u) ** 2 + speed(i, c) * h * u * (1 - u) ** 2 + of(i + 1, c) * u * u * (3 - 2 * u) + speed(i + 1, c) * h * u * u * (u - 1)
+  return Array.isArray(v) ? v.map((_, c) => at(c)) : at(-1)
+}
+function poseAt(T, t) {
+  const p = Object.fromEntries(Object.entries(T).map(([k, tr]) => [k, along(tr, t)]))
+  if (!p.air) for (const k of ['fl', 'fr', 'hl', 'hr']) {
+    const i = T[k].findLastIndex(q => q[0] <= t + 1e-6), [a, v] = T[k][Math.max(i, 0)], n = T[k][i + 1]
+    if (n && i >= 0) { const far = Math.abs(n[1][0] - v[0]); if (far > 1.5) p[k] = [p[k][0], p[k][1] + Math.sin(Math.PI * (t - a) / (n[0] - a)) * Math.min(5, 1 + far * .3)] }
+  }
+  const breath = lag => p.air ? 0 : Math.round(Math.sin(Math.round(t * 5) / 5 * 2 * Math.PI / 3.2 - lag) * 1.2) * .7
+  p.chest = [p.chest[0], p.chest[1] + breath(0), p.chest[2]]; p.mid = [p.mid[0], p.mid[1] + breath(0) / 2, p.mid[2] + breath(0) / 2]; p.head = [p.head[0], p.head[1] + breath(.6)]
+  // each bit of the tail follows the one before it a moment later, and sways from the second joint on
+  p.tail = p.tail.map((_, i) => along(T.tail, t - i * .06)[i] + (p.wag ?? 0) * (i && Math.sin(Math.round(t * 5) / 5 * 2 * Math.PI / 3.2 - i * .7) * i * 5))
+  return p
+}
+const rad = d => d * Math.PI / 180
+// where the tail runs, root first, in the cat's own frame
+const tailOf = p => { let a = p.hip[0] + p.tb[0], h = p.hip[1] + p.tb[1]; return [[p.hip[0] + p.tb[0] * .4, p.hip[1] + p.tb[1] * .4], [a, h], ...p.tail.map(d => { a += Math.cos(rad(d)) * 10.5; h += Math.sin(rad(d)) * 10.5; if (!p.dangle && !p.air) h = Math.max(h, 3.8); return [a, h] })] }
+const floor2 = (t, fh) => fh < 0 ? t : (x, y) => y < .1 && t(x, y)
+const drawn = new Map(), once = (key, draw) => { const k = JSON.stringify(key, (_, v) => typeof v === 'number' ? +v.toFixed(1) : v); if (!drawn.has(k)) drawn.set(k, draw()); return drawn.get(k) }
+function drawBody(p, face, scale = 1) {
+  const at = ([a, h], yaw, s = 0, leg = false) => [a * Math.sin(rad(yaw)) + s * Math.cos(rad(yaw)), -h + .15 * a * Math.cos(rad(yaw)) - (leg ? .5 * s * Math.sin(rad(yaw)) + 3.5 * Math.abs(Math.sin(rad(yaw))) : 0)]
+  const midYaw = (p.front + p.rear) / 2, side = Math.abs(Math.sin(rad(midYaw))), floor = t => p.air ? t : (x, y) => y < .1 && t(x, y)
+  const hip = at(p.hip, p.rear), mid = at(p.mid, midYaw), chest = at(p.chest, p.front), head0 = at(p.head, p.front)
+  const legs = [['fl', 7, false], ['fr', -7, false], ['hl', 7, true], ['hr', -7, true]].map(([k, s, hind]) => {
+    const yaw = hind ? p.rear : p.front, [fa, fh] = p[k], from = hind ? p.hip : p.chest, z = (hind ? -20 : 20) * Math.cos(rad(yaw)) - s * Math.sin(rad(yaw))
+    const top = [from[0] + (hind ? 1 : 2), -from[1] + (hind ? 0 : 3)], ankle = hind ? [fa - lerp(7, 12, p.hock), -fh - lerp(9, 1.5, p.hock)] : [fa - 1, -fh - lerp(5, 1, Math.max(0, Math.min(1, (30 - from[1]) / 14)))]
+    const knee = hind ? elbow(top, ankle, 14, 15, 1) : elbow(top, ankle, 14.5, 16, -1); if (!p.air) knee[1] = Math.max(Math.min(knee[1], fh < 0 ? 9 : -3.5), 4 - from[1]) // never below the floor or above his back
+    const q = ([a, y], r) => [...at([a, -y], yaw, s * (1 + (1 - side) * p.hock * (hind ? .5 : 0)), !(hind && y < -3 && p.hock > .7)), r], c = z < 0 && side > .5 ? 'far' : 'fur'
+    const foot = [fa, -fh], thigh = hind ? lerp(8.5, 11, p.hock) : 6.5
+    return { z, parts: [[floor2(cap(q(top, thigh), q(knee, hind ? lerp(5.2, 8, p.hock) : 4.6)), p.air ? -1 : fh), c, hind && p.hock > .7 && z > 0], [floor2(cap(q(knee, hind ? 4.6 : 4.2), q(ankle, 3.2)), p.air ? -1 : fh), c], [cap(q(ankle, 3.1), q(foot, 3)), c], [cap(q(foot, 3), q([fa + 4, -fh], 2.8)), c === 'far' ? 'far' : 'hi']] }
+  }).sort((a, b) => a.z - b.z)
+  const trunk = floor(cap([...hip, p.hip[2] * scale], [...mid, p.mid[2] * scale], [...chest, p.chest[2]])), neck = cap([...chest, 9], [head0[0] - Math.sin(rad(p.front)) * 4, head0[1] + 6, 8])
+  const pts = tailOf(p).map(q => at(q, p.rear)), line = pts.map(([x, y], i) => [x, y, 5 - i * .28]), root = cap(...line.slice(0, 3)), before = Math.cos(rad(p.rear)) < -.6 || p.tail[2] > 300
+  const [hx, hy] = head0, look = Math.round(p.look / 30) * 30, yaw = look < -180 ? look + 360 : look, m = yaw < 0 ? -1 : 1
+  const bx = chest[0] + (hx - chest[0]) * .3 + Math.sin(rad(p.front)) * 5, by = Math.max(hy + 15, chest[1] + (hy - chest[1]) * .3), prof = Math.abs(yaw) === 90
+  return [
+    [before ? 3 : 0, once(['tail', line, before, hip, mid, chest, p.hip[2], scale], () => pixels([[cap(...line), 'body']], { skip: before ? cap(...line.slice(0, 2)) : trunk }))],
+    [1, once(['body', p.hip, p.mid, p.chest, p.head, p.front, p.rear, p.hock, p.fl, p.fr, p.hl, p.hr, scale, before || line.slice(0, 3)], () => pixels([...legs.filter(l => l.z < 0).flatMap(l => l.parts), [trunk, 'body'], [neck, 'fur'], ...legs.filter(l => l.z >= 0).flatMap(l => l.parts)], { skip: before ? undefined : root }))], // no line between tail and body
+    [2, headAt(yaw, hx, hy, Math.abs(yaw) > 30 && face !== 'sleep' ? undefined : face && Math.abs(yaw) <= 30 ? face : undefined, p.head[1] < 23 ? null : prof ? [bx - hx + m * 5, by - hy - 19] : [bx - hx, by - hy - 16])],
+  ]
+}
+const BEHIND = 560 // standing here he is behind the monitor
+export const ROUTINE = [
+  ['perch', 26.5, 470, 337],
+  ['jump', .9, 470, 337, 650, 598],
+  ['deskLand', 1.9, 650, 598],
+  ['walk', 8.85, 650, 598, 130.500, 598],
+  ['deskLife', 44.6, 130.500, 598, 106.500, 598], // sits, yawns, sleeps, stretches
+  ['deskTurn', 1.3, 106.500, 598],
+  ['climb', 3.3, 106.500, 598, 300.200, BEHIND], // round to the back of the desk
+  ['walk', 4.45, 300.200, BEHIND, 561.400, BEHIND], // every other trip he puts the bow on back there
+  ['peek', 4.2, 561.400, BEHIND], // half his face out the other side
+  ['jump', .9, 561.400, BEHIND, 620, 272],
+  ['sillLand', 9.5, 620, 272],
+  ['walk', 7, 620, 272, 209.100, 272],
+  ['sillLife', 49.7, 209.100, 272, 185.100, 272], // in front of the middle of the sea window
+  ['sillTurn', 2.2, 185.100, 272],
+  ['jump', .9, 185.100, 272, 470, 337],
+  ['settle', 1.8, 470, 337],
+]
 export const loopSeconds = () => +ROUTINE.reduce((a, s) => a + s[1], 0).toFixed(3)
 
-export function cat() {
-  const total = loopSeconds()
-  let t = 0, css = '', svg = ''
-  ROUTINE.forEach(([pose, secs, x0, y0, x1 = x0, y1 = y0], i) => {
-    const pc = p => +((t + secs * p) / total * 100).toFixed(3)
-    const dir = x1 < x0 && pose !== 'curl' ? -1 : 1, steps = pose === 'jump' ? 10 : 1, lift = 45
-    let kf = pc(0) > 0 ? `0%,${(pc(0) - .001).toFixed(3)}%{opacity:0}` : ''
+const TICK = .1
+const ZZZ = [0, 1, 2].map(i => `<text class="zzz" style="animation-delay:-${i}s;font-size:${11 + i * 3}px" x="-22" y="-46">z</text>`).join('')
+function film(shots, step, t0, wet) {
+  const [name, secs, x0, y0, x1 = x0, y1 = y0] = step, keys = CLIPS[name](t0, secs, wet, step), T = tracks(keys), faces = keys.find(k => k.face)?.face ?? []
+  let x = x0, y = y0; const back = y0 === BEHIND
+  const show = (layer, svg, a, b) => { const k = [back, layer, svg].join(), s = shots.get(k) ?? { layer, svg, back, wins: [] }, last = s.wins.at(-1); if (last && last[1] === a && last[2] === x && last[3] === y) last[1] = b; else s.wins.push([a, b, x, y]); shots.set(k, s) }
+  const r = v => +v.toFixed(3)
+  for (let t = 0; t < secs - 1e-6;) {
+    const p0 = poseAt(T, t), p1 = poseAt(T, t + TICK), dt = name === 'jump' ? .03 : Math.min(secs - t, Math.abs(p1.front - p0.front) + Math.abs(p1.rear - p0.rear) > 8 ? TICK / 2 : TICK) // quick turns get twice the frames
+    const p = poseAt(T, t + dt / 2), face = faces.findLast(f => f[0] <= t + dt / 2)?.[1], a = r(t0 + t), b = r(t0 + t + dt), breath = face === 'sleep' && Math.floor(t / 1.6) % 2
+    const mid = Math.round((p.hip[0] * Math.sin(rad(p.rear)) + p.chest[0] * Math.sin(rad(p.front))) / 4) * 2, wide = Math.round(Math.abs(p.hip[0] * Math.sin(rad(p.rear)) - p.chest[0] * Math.sin(rad(p.front))) / 4) * 2 + 22
+    const u = (t + dt / 2) / secs; if (p0.air) { x = +(x0 + (x1 - x0) * u).toFixed(1); y = +(y0 + (y1 - y0) * u - 180 * u * (1 - u)).toFixed(1) } else show(-1, shade(wide, mid), a, b)
+    for (const [layer, art] of drawBody(p, face, breath ? 1.06 : 1)) show(layer, `<g class="px">${art}</g>`, a, b)
+    if (face === 'sleep') show(4, ZZZ, a, b)
+    t = r(t + dt)
+  }
+}
+// where his body parts are at time t of the loop, for the tests
+export function bodyAt(t) {
+  let t0 = 0
+  for (const step of ROUTINE) { const [name, secs, x, y] = step; if (CLIPS[name] && t >= t0 && t < t0 + secs) { const T = memo[name + t0] ??= tracks(CLIPS[name](t0, secs, false, step)), p = poseAt(T, t - t0); return { name, x, y, p, tail: tailOf(p) } } t0 += secs }
+}
+const memo = {}
+export { drawBody }
+const cats = {}
+export const cat = wet => cats[wet] ??= drawCat(wet)
+function drawCat(wet) {
+  flips.clear()
+  const total = loopSeconds(), groups = new Map()
+  const shots = new Map() // drawing -> [layer, when and where it shows]
+  let t = 0, css = '', svg = '', behind = '', swap = 0
+  for (const [n, [pose, secs, x0, y0, x1 = x0, y1 = y0]] of ROUTINE.entries()) {
+    if (CLIPS[pose]) { film(shots, ROUTINE[n], t, wet); t += secs; continue }
+    const t0 = t, pc = p => +((t0 + secs * p) / total * 100).toFixed(3), dir = x1 < x0 ? -1 : 1, back = y0 === BEHIND || y1 === BEHIND, steps = 1
+    let kf = pc(0) > 0 && ROUTINE[n - 1][0] !== pose ? `${(pc(0) - .001).toFixed(3)}%{opacity:0}` : ''
     for (let k = 0; k <= steps; k++) {
-      const p = k / steps, x = x0 + (x1 - x0) * p, y = y0 + (y1 - y0) * p - (pose === 'jump' ? lift * 4 * p * (1 - p) : 0)
-      kf += `${pc(p)}%{opacity:1;transform:translate(${x.toFixed(1)}px,${y.toFixed(1)}px)}`
+      const p = k / steps, x = x0 + (x1 - x0) * p, y = y0 + (y1 - y0) * p
+      kf += `${pc(p)}%{opacity:1;transform:translate(${x.toFixed(1)}px,${y.toFixed(1)}px)${['walk', 'climb'].includes(pose) && !k ? `;animation-timing-function:steps(${Math.round(secs / FRAME)})` : ''}}`
     }
-    if (pc(1) < 100) kf += `${(pc(1) + .001).toFixed(3)}%,100%{opacity:0}`
-    css += `@keyframes s${i}{${kf}}.s${i}{opacity:${i ? 0 : 1};transform:translate(${x0}px,${y0}px);animation:s${i} ${total.toFixed(1)}s linear infinite}`
-    svg += `<g class="s${i}"><g transform="scale(${dir} 1)">${POSES[pose]()}</g></g>`
+    if (pc(1) < 100 && ROUTINE[n + 1][0] !== pose) kf += `${(pc(1) + .001).toFixed(3)}%{opacity:0}`
+    if (pose === 'walk' && back) swap = t0 + secs / 2
+    { // same pose, same direction: one drawing, shown several times
+      const key = `${pose}${dir}${back}`, g = groups.get(key) ?? { pose, dir, back, kf: '', at: [x0, y0], first: t0 === 0 }
+      g.kf += kf; groups.set(key, g)
+    }
     t += secs
+  }
+  let i = 0
+  for (const { pose, dir, back, kf, at, first } of groups.values()) {
+    css += `@keyframes s${i}{${first ? '' : '0%{opacity:0}'}${kf}${kf.includes('}100%{') ? '' : '100%{opacity:0}'}}.s${i}{opacity:${first ? 1 : 0};transform:translate(${at[0]}px,${at[1]}px);animation:s${i} ${total}s linear infinite}`
+    const g = `<g class="s${i++}"><g transform="scale(${dir} 1)">${POSES[pose](wet)}</g></g>`
+    if (back) behind += g; else svg += g
+  }
+  // each drawing exists once and is switched on wherever it is needed
+  ;[...shots].sort((a, b) => a[1].layer - b[1].layer).forEach(([, { svg: art, wins, back }], n) => {
+    const pc = v => +(v / total * 100).toFixed(4), on = ([, , x, y]) => `opacity:1;transform:translate(${x}px,${y}px)`, from0 = wins[0][0] === 0
+    css += `@keyframes d${n}{${from0 ? '' : '0%{opacity:0}'}${wins.map((w, i) => `${pc(w[0])}%{${on(w)}}${pc(w[1]) < 100 && wins[i + 1]?.[0] !== w[1] ? `${pc(w[1])}%{opacity:0}` : ''}`).join('')}}.d${n}{${from0 ? on(wins[0]) : 'opacity:0'};animation:d${n} ${total}s step-end infinite}`
+    const g = `<g class="d${n}">${art}</g>`
+    if (back) behind += g; else svg += g
   })
-  return { css: css + flipCss(), svg }
+  const half = (swap / total * 50).toFixed(3)
+  css += `@keyframes bow{0%{opacity:0}${half}%{opacity:1}${(+half + 50).toFixed(3)}%,100%{opacity:0}}.bow{opacity:0;animation:bow ${total * 2}s step-end infinite}`
+  return { css: css + flipCss(), svg, behind }
 }
 
 // ---------- keyboard: the keys under the cat's paws really go down ----------
@@ -300,19 +606,32 @@ const KEYS = [
   [['ctrl', 1.25], ['❖', 1.25], ['alt', 1.25], ['', 6.25], ['alt', 1.25], ['fn', 1.25], ['<', 1.25], ['>', 1.25]],
 ].map((row, r) => { let u = 0; const left = 292 - r * 1.5, unit = (256 + r * 3) / 15; return row.map(k => { const [label, w] = Array.isArray(k) ? [k[0], k[1] ?? 1] : [k, 1]; const key = { label, x: left + u * unit, w: w * unit, y: 576 + r * 8.4 }; u += w; return key }) })
 
-// When and where each paw lands on the keyboard -> { 'row-col': [seconds...] }
-export function presses() {
-  const hits = {}; let t0 = 0
-  for (const [pose, secs, x0, y0, x1, y1] of ROUTINE) {
-    if (pose === 'walk' && y0 > 500) for (const [hip, delay, far] of LEGS) for (let k = Math.ceil((t0 + delay) / STEP); k * STEP - delay < t0 + secs; k++) {
-      const land = k * STEP - delay, x = x0 + (x1 - x0) * (land + STEP * .27 - t0) / secs + Math.sign(x1 - x0) * (hip + 1)
-      const row = Math.floor((y0 - (far ? FAR : 0) - KEYS[0][0].y) / 8.4), col = KEYS[row].findIndex(q => x >= q.x && x < q.x + q.w)
-      if (col >= 0) (hits[`${row}-${col}`] ??= []).push(land)
+// Where a paw is at time t while crossing the desk: { x, y, down }, or null
+export function pawAt(leg, t) {
+  let t0 = 0
+  for (const [pose, secs, x0, y0, x1] of ROUTINE) {
+    if (pose === 'walk' && y0 === 598 && t >= t0 - 1e-6 && t < t0 + secs - 1e-6) {
+      const tick = Math.floor((t - t0) / FRAME + 1e-6), now = t0 + tick * FRAME, paw = joints(leg, now + FRAME / 2)
+      return { x: x0 + (x1 - x0) * tick * FRAME / secs + Math.sign(x1 - x0) * (paw.px + 1.5), y: y0 - (leg[2] ? FAR : 0) - 1, down: paw.down }
     }
     t0 += secs
   }
+  return null
+}
+const keyUnder = (x, y) => { const row = Math.floor((y - KEYS[0][0].y) / 8.4), col = KEYS[row]?.findIndex(q => x >= q.x && x < q.x + q.w) ?? -1; return col < 0 ? null : `${row}-${col}` }
+
+// Every landing on the keyboard -> { 'row-col': [seconds...] }, on the same tick the paw touches down
+export function presses() {
+  const hits = {}
+  for (const leg of LEGS) for (let k = 1; k * STEP - leg[1] < loopSeconds(); k++) {
+    const land = +(k * STEP - leg[1]).toFixed(3), paw = pawAt(leg, land), key = paw && keyUnder(paw.x, paw.y)
+    if (key) (hits[key] ??= []).push(land)
+  }
   return hits
 }
+export const HOLD = STEP * PLANTED
+
+const holds = times => times.reduce((a, t) => { const last = a.at(-1); if (last && t < last[1] + .07) last[1] = t + HOLD; else a.push([t, t + HOLD]); return a }, [])
 
 function keyboard() {
   const total = loopSeconds(), hits = presses(), pc = t => (t / total * 100).toFixed(3)
@@ -320,10 +639,10 @@ function keyboard() {
   KEYS.forEach((row, r) => row.forEach((k, c) => {
     const down = hits[`${r}-${c}`]?.sort((a, b) => a - b), id = `k${r}-${c}`
     if (down) {
-      css += `@keyframes ${id}{0%{transform:none;color:#2c313e}${down.map(t => `${pc(t - .04)}%{transform:none;color:#2c313e}${pc(t + .03)}%,${pc(t + .3)}%{transform:translateY(2.200px);color:#8cc4ff}${pc(t + .45)}%{transform:none;color:#2c313e}`).join('')}100%{transform:none;color:#2c313e}}.${id}{animation:${id} ${total}s linear infinite}`
+      css += `@keyframes ${id}{0%{transform:none;color:#2c313e}${holds(down).map(([t, end]) => `${pc(t - .002)}%{transform:none;color:#2c313e}${pc(t)}%,${pc(end)}%{transform:translateY(2.2px);color:#a9d4ff}${pc(end + .06)}%{transform:none;color:#2c313e}`).join('')}100%{transform:none;color:#2c313e}}.${id}{animation:${id} ${total}s linear infinite}`
       if (n++ % 4 === 0) {
         const t = down[0], p = `p${id}`
-        css += `@keyframes ${p}{0%,${pc(t)}%{opacity:0;transform:none}${pc(t + .08)}%{opacity:1}${pc(t + .9)}%,100%{opacity:0;transform:translate(8px,-16px)}}.${p}{opacity:0;animation:${p} ${total}s linear infinite}`
+        css += `@keyframes ${p}{0%,${pc(t - .002)}%{opacity:0;transform:none}${pc(t)}%{opacity:1;transform:none}${pc(t + .9)}%,100%{opacity:0;transform:translate(8px,-16px)}}.${p}{opacity:0;animation:${p} ${total}s linear infinite}`
         pops += `<text class="pop ${p}" x="${(k.x + 14).toFixed(0)}" y="${k.y - 3}">${n % 8 === 1 ? 'click' : 'clack'}</text>`
       }
     }
@@ -333,6 +652,31 @@ function keyboard() {
   const svg = `<path d="M288 570H552Q555 570 556 573L562 618Q562 623 557 623H283Q278 623 278 618L284 573Q285 570 288 570z" fill="#0a0b0f"/><path d="M288 571H552" stroke="#4a5164" stroke-width="1.200"/>
 <g clip-path="url(#keys)"><rect class="wave" x="-46" y="573" width="860" height="47" fill="url(#led)"/></g>${caps}`
   return { css, svg, pops }
+}
+
+// ---------- the mess he types: the keys he really hit, then an error, then back to the commits ----------
+export function typing() {
+  const total = loopSeconds(), pc = t => (t / total * 100).toFixed(3)
+  const hits = Object.entries(presses()).flatMap(([id, ts]) => ts.map(t => [t, id])).sort((a, b) => a[0] - b[0])
+  const COLS = 40, start = hits[0][0], crash = hits.at(-1)[0] + .5, clear = crash + 3.5
+  const show = (name, from) => `@keyframes ${name}{0%{opacity:0}${pc(from)}%{opacity:1}${pc(clear)}%,100%{opacity:0}}.${name}{opacity:0;animation:${name} ${total}s step-end infinite}`
+  const r = seeded(41), letters = KEYS.flat().filter(k => k.label.length === 1 && !'❖⌫<>'.includes(k.label)), mid = k => k.x + k.w / 2
+  let css = show('mess', start) + show('oops', crash), svg = '', typed = '', caps = false
+  hits.forEach(([t, id], i) => {
+    const [row0, col0] = id.split('-'), key = KEYS[row0][col0]
+    if (/caps|shift/.test(key.label)) caps = !caps
+    const near = letters.filter(k => Math.abs(k.y - key.y) < 9).sort((a, b) => Math.abs(mid(a) - mid(key)) - Math.abs(mid(b) - mid(key))).slice(0, 7)
+    const chunk = Array.from({ length: 2 + Math.floor(r() * 3) }, () => near.splice(Math.floor(r() * near.length), 1)[0].label).join('')[caps ? 'toUpperCase' : 'toLowerCase']()
+    const col = typed.length % COLS, row = Math.floor(typed.length / COLS), fit = chunk.slice(0, COLS - col)
+    css += show(`t${i}`, t)
+    svg += `<text class="t${i}" x="${(272 + (col + 2) * 7.2).toFixed(1)}" y="${390 + row * 17}" fill="#7dff9a">${esc(fit)}</text>`
+    typed += fit
+  })
+  const line = (y, fill, s) => `<text x="272" y="${y}" fill="${fill}">${esc(s)}</text>`
+  svg = `<g class="mess"><rect x="255" y="368" width="330" height="148" fill="#07090d"/>${line(390, '#f7cf4d', '$')}${svg}</g>`
+    + `<g class="oops"><rect x="255" y="368" width="330" height="148" fill="#2a0a10"/><rect x="255" y="380" width="330" height="22" fill="#d9364a"/>${line(395, '#fff', 'ERROR: cat detected on keyboard')}`
+    + line(424, '#ff9aa6', `${typed.slice(0, 14)}: command not found`) + line(443, '#ff9aa6', 'exit code 9 (lives remaining)') + line(470, '#cfd8ea', 'restoring session...') + '</g>'
+  return { css, svg, typed, start, crash, clear }
 }
 
 // ---------- screen ----------
@@ -351,22 +695,23 @@ function screen(commits) {
 
 // ---------- whole scene ----------
 export function render({ weather, commits, user }) {
-  const { kind, day, temp } = weather, c = cat(), dark = !day || kind === 'storm' || kind === 'rain'
+  const { kind, day, temp } = weather, c = cat(kind === 'rain' || kind === 'storm'), dark = !day || kind === 'storm' || kind === 'rain'
   const label = { clear: day ? 'Sunny' : 'Clear night', cloudy: 'Partly cloudy', overcast: 'Cloudy', fog: 'Foggy', rain: 'Rainy', storm: 'Stormy' }[kind]
   const sky = SKY[kind][day ? 0 : 1]
   const [wall, wall2] = !day ? ['#474c78', '#33365a'] : dark ? ['#a9b5b0', '#8f9d99'] : ['#e3eadd', '#cbd8c8']
   const [wood, wood2, wood3] = day ? ['#c98d5a', '#a86f42', '#8d5a34'] : ['#a06c4a', '#7d5038', '#64402e']
   const sash = day ? ['#c9ae95', '#a88b73', '#7b614d'] : ['#8b7470', '#6b5757', '#463a42'], shade = day ? '#d5d6cf' : '#9fa2c2'
-  const kb = keyboard()
+  const kb = keyboard(), mess = typing()
   const trim = day ? '#fbfaf5' : '#c9cbe0'
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img">
 <title>${esc(`Tel Aviv now: ${temp}°C, ${label}. A black cat roams a desk where ${user}'s recent commits scroll by.`)}</title>
 <style>
 text{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .zzz{fill:#fff;opacity:0;font-weight:700;animation:zzz 3s linear infinite}
-.shoot{opacity:0;animation:shoot 17s linear infinite}.surf{animation:surf 4s ease-in-out infinite alternate}.boat{animation:boat 40s ease-in-out infinite alternate}.key{color:#2c313e}.key text{font-size:4.600px;font-weight:700;fill:#cfe6ff;text-anchor:middle}.pop{font-size:11px;font-weight:700;fill:#fff;stroke:#1d3a78;stroke-width:2.500px;paint-order:stroke}
-.away{animation:away 12s linear infinite}.toward{animation:toward 11s linear infinite}.gull{animation:gull 34s linear infinite}
+.px{transform:scale(${PX});shape-rendering:crispEdges}.shoot{opacity:0;animation:shoot 17s linear infinite}.surf{animation:surf 4s ease-in-out infinite alternate}.boat{animation:boat 40s ease-in-out infinite alternate}.key{color:#2c313e}.key text{font-size:4.600px;font-weight:700;fill:#cfe6ff;text-anchor:middle}.pop{font-size:11px;font-weight:700;fill:#fff;stroke:#1d3a78;stroke-width:2.500px;paint-order:stroke}
+.gull{animation:gull 34s linear infinite}
 .fly{transform:translate(-60px,300px);animation:fly 45s ease-in-out infinite}.flutter{animation:flutter .9s ease-in-out infinite alternate}.flap{animation:flap .28s steps(4) infinite alternate}
+.nod{animation:nod .4s step-end infinite}.sigh{animation:nod 3.2s step-end infinite}
 .wave{animation:wave 5s linear infinite}.twinkle{animation:twinkle 4s ease-in-out infinite}.spin{animation:spin 50s linear infinite}
 .cloud{animation:cloud 80s linear infinite}.drift{animation:drift 5s ease-in-out infinite alternate}
 .palm{animation:palm 3s ease-in-out infinite alternate}.rain{animation:rain ${kind === 'storm' ? .45 : .7}s linear infinite}
@@ -376,12 +721,11 @@ text{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 @keyframes shoot{0%,30%{opacity:0;transform:translate(640px,76px)}31%{opacity:1}35%{opacity:1}37%,100%{opacity:0;transform:translate(430px,161px)}}
 @keyframes surf{to{transform:translateX(-5px)}}
 @keyframes boat{to{transform:translateX(70px)}}
-@keyframes away{0%{transform:translate(546px,272px) scale(1.100)}35%{transform:translate(416px,208px) scale(.420)}100%{transform:translate(360px,182px) scale(.060)}}
-@keyframes toward{0%{transform:translate(356px,182px) scale(.060)}65%{transform:translate(402px,210px) scale(.420)}100%{transform:translate(496px,274px) scale(1.150)}}
 @keyframes gull{0%{transform:translate(150px,30px)}60%,100%{transform:translate(690px,-10px)}}
 @keyframes flap{to{transform:scaleX(.25)}}
 @keyframes flutter{from{transform:translateY(-4px) rotate(-6deg)}to{transform:translateY(5px) rotate(8deg)}}
 @keyframes fly{0%,12%{transform:translate(880px,330px)}17%{transform:translate(770px,400px)}21%{transform:translate(690px,350px)}25%,36%{transform:translate(728px,472px)}41%{transform:translate(655px,390px)}46%{transform:translate(610px,300px)}52%{transform:translate(500px,312px)}58%{transform:translate(330px,300px)}64%{transform:translate(200px,380px)}70%{transform:translate(120px,330px)}76%,100%{transform:translate(-60px,260px)}}
+@keyframes nod{0%{transform:none}50%{transform:translateY(1px)}100%{transform:none}}
 @keyframes wave{to{transform:translateX(240px)}}
 @keyframes twinkle{50%{opacity:.2}}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -393,7 +737,7 @@ text{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 @keyframes mist{to{transform:translateX(50px)}}
 @keyframes bolt{0%,60%,63%,66%,100%{opacity:0}61%,64%{opacity:1}}
 @keyframes steam{0%{opacity:0;transform:none}40%{opacity:.6}100%{opacity:0;transform:translateY(-16px)}}
-${c.css}${kb.css}
+${c.css}${kb.css}${mess.css}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
 <defs>
@@ -427,12 +771,13 @@ ${dark ? '<ellipse cx="420" cy="440" rx="290" ry="170" fill="url(#back)"/>' : ''
 ${dark ? '<ellipse cx="170" cy="578" rx="118" ry="28" fill="url(#glow)"/><path d="M86 468L131 441L272 574Q172 612 68 574z" fill="url(#cone)"/>' : ''}
 <path d="M280 563H606L618 625H264z" fill="#1d2029" stroke="#3a4052"/>
 
+${c.behind}
 <rect x="402" y="528" width="36" height="28" fill="#15171e"/><path d="M364 556Q364 551 372 551H468Q476 551 476 556V559H364z" fill="#2a2e3a"/>
 <rect x="246" y="336" width="348" height="196" rx="8" fill="#1d2029"/><path d="M254 337H586" stroke="#565e74" stroke-width="1.500"/>
 <rect x="255" y="346" width="330" height="170" rx="3" fill="#07090d"/><rect x="255" y="346" width="330" height="22" rx="3" fill="#161a23"/>
 <circle cx="268" cy="357" r="3.500" fill="#ff6b5e"/><circle cx="279" cy="357" r="3.500" fill="#f7cf4d"/><circle cx="290" cy="357" r="3.500" fill="#5fcf80"/>
 <text x="304" y="361" fill="#aeb8cc">${esc(cut(user, 24))} $ git log</text>
-<g clip-path="url(#crt)">${screen(commits)}</g>
+<g clip-path="url(#crt)">${screen(commits)}${mess.svg}</g>
 <circle cx="420" cy="524.500" r="2" fill="#7db8ff"/>
 
 ${kb.svg}
